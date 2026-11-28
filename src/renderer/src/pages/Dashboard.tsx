@@ -1,370 +1,341 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type {
-  Alert,
-  ConnectivityStatus,
-  DashboardSnapshot,
-  TrafficPoint,
-  TrafficSnapshot
-} from '@shared/types'
-import { useI18n, useFormat, deviceTypeText, DEVICE_TYPE_COLORS } from '../i18n'
-import { useSettings } from '../hooks/useSettings'
-import { useInterval } from '../hooks/useAsync'
-import { AreaChart, Donut, Sparkline } from '../components/charts'
-import { Badge, Card, CardHead, EmptyState, ProgressBar, SectionTitle, StatCard } from '../components/ui'
+import { type ReactNode } from 'react'
 import type { Route } from '../components/layout'
+import { useAsync } from '../hooks/useAsync'
+import { useI18n, type TranslationKey } from '../i18n'
+import {
+  Badge,
+  Card,
+  CardHead,
+  EmptyState,
+  PageHeader,
+  ScoreRing,
+  SeverityBadge,
+  Skeleton,
+  StatCard
+} from '../components/ui'
+import { Donut, BarList, Timeline } from '../components/charts'
 import {
   IconAlert,
-  IconArrowDown,
-  IconArrowUp,
-  IconBell,
-  IconCheck,
-  IconDevices,
-  IconDiagnostics,
+  IconCertificate,
+  IconExternal,
   IconGlobe,
-  IconMap,
+  IconLayers,
+  IconPlus,
   IconRadar,
-  IconShield,
-  IconTraffic,
-  IconWifi,
-  IconX
+  IconRefresh,
+  IconShield
 } from '../components/Icons'
+import { formatDateTime, formatNumber } from '../lib/format'
+
+const SEVERITY_COLORS: Record<string, string> = {
+  high: '#ef4444',
+  medium: '#f59e0b',
+  low: '#38bdf8',
+  info: '#64748b'
+}
 
 export default function Dashboard({ onNavigate }: { onNavigate: (route: Route) => void }): ReactNode {
-  const { t, language } = useI18n()
-  const format = useFormat()
-  const { settings } = useSettings()
-  const [data, setData] = useState<DashboardSnapshot | null>(null)
-  const [traffic, setTraffic] = useState<TrafficSnapshot | null>(null)
-  const [status, setStatus] = useState<ConnectivityStatus | null>(null)
-  const [history, setHistory] = useState<TrafficPoint[]>([])
-  const [alerts, setAlerts] = useState<Alert[]>([])
-  const lastRefresh = useRef(0)
+  const { t, locale } = useI18n()
+  const { data, loading, error, reload } = useAsync(() => window.internetdna.getDashboard(), [])
 
-  const load = async (): Promise<void> => {
-    const snapshot = await window.netwatch.getDashboard()
-    setData(snapshot)
-    setStatus(snapshot.status)
-    setTraffic((current) => current ?? snapshot.traffic)
-    setAlerts(snapshot.alerts)
-    if (snapshot.trafficHistory.length > 0) setHistory(snapshot.trafficHistory)
+  const startExample = (domain: string): void => {
+    sessionStorage.setItem('internetdna.prefill', domain)
+    onNavigate({ name: 'new' })
   }
 
-  useEffect(() => {
-    void load()
-    const offTraffic = window.netwatch.onTraffic((snapshot) => {
-      setTraffic(snapshot)
-      setHistory((current) => [...current, { t: snapshot.timestamp, rx: snapshot.rxRate, tx: snapshot.txRate }].slice(-150))
-    })
-    const offStatus = window.netwatch.onStatus((next) => setStatus(next))
-    const offAlert = window.netwatch.onAlert((alert) => setAlerts((current) => [alert, ...current].slice(0, 6)))
-    const offScan = window.netwatch.onScanDone(() => void load())
-    return () => {
-      offTraffic()
-      offStatus()
-      offAlert()
-      offScan()
-    }
-  }, [])
+  if (loading) {
+    return (
+      <div className="page">
+        <PageHeader title={t('dashboard.title')} subtitle={t('dashboard.subtitle')} />
+        <div className="grid stats-grid">
+          {Array.from({ length: 6 }).map((_, index) => (
+            <Skeleton key={index} height={92} />
+          ))}
+        </div>
+        <Skeleton height={280} />
+      </div>
+    )
+  }
 
-  useInterval(() => {
-    const now = Date.now()
-    if (now - lastRefresh.current < 8000) return
-    lastRefresh.current = now
-    void load()
-  }, settings?.monitoring.refreshIntervalMs ?? 5000)
+  if (error || !data) {
+    return (
+      <div className="page">
+        <PageHeader title={t('dashboard.title')} subtitle={t('dashboard.subtitle')} />
+        <EmptyState
+          icon={<IconAlert size={26} />}
+          title={t('error.loadFailed')}
+          description={error ?? undefined}
+          action={
+            <button className="btn" onClick={() => void reload()}>
+              {t('common.retry')}
+            </button>
+          }
+        />
+      </div>
+    )
+  }
 
-  const deviceTypes = useMemo(
-    () =>
-      (data?.deviceTypes ?? []).map((entry) => ({
-        label: deviceTypeText(language, entry.type),
-        value: entry.count,
-        color: DEVICE_TYPE_COLORS[entry.type] ?? '#64748b'
-      })),
-    [data, language]
-  )
+  if (data.totals.scans === 0) {
+    return (
+      <div className="page">
+        <PageHeader title={t('dashboard.title')} subtitle={t('dashboard.subtitle')} />
+        <Card className="hero">
+          <div className="hero-glow" />
+          <div className="hero-content">
+            <span className="eyebrow">{t('app.tagline')}</span>
+            <h2>{t('dashboard.emptyTitle')}</h2>
+            <p>{t('dashboard.emptyDesc')}</p>
+            <div className="row gap-sm wrap">
+              <button className="btn primary" onClick={() => onNavigate({ name: 'new' })}>
+                <IconPlus size={16} /> {t('new.analyze')}
+              </button>
+              {['example.com', 'https://github.com', 'https://www.cloudflare.com'].map((domain) => (
+                <button key={domain} className="chip" onClick={() => startExample(domain)}>
+                  {domain}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="hero-visual" aria-hidden="true">
+            <div className="orb orb-1" />
+            <div className="orb orb-2" />
+            <div className="orb orb-3" />
+            <div className="hero-ring">
+              <IconGlobe size={46} />
+            </div>
+          </div>
+        </Card>
+        <div className="grid stats-grid">
+          <StatCard label={t('dashboard.totalDomains')} value="0" icon={<IconGlobe size={18} />} />
+          <StatCard label={t('dashboard.totalTechnologies')} value="0" icon={<IconLayers size={18} />} tone="violet" />
+          <StatCard label={t('dashboard.totalCertificates')} value="0" icon={<IconCertificate size={18} />} tone="ok" />
+          <StatCard label={t('dashboard.totalServices')} value="0" icon={<IconExternal size={18} />} tone="warn" />
+        </div>
+        <div className="grid dashboard-main">
+          <Card>
+            <CardHead
+              title={t('dashboard.recentScans')}
+              actions={
+                <button className="btn sm ghost" onClick={() => onNavigate({ name: 'history' })}>
+                  {t('common.view')}
+                </button>
+              }
+            />
+            <EmptyState
+              compact
+              icon={<IconRadar size={20} />}
+              title={t('history.emptyTitle')}
+              description={t('history.emptyDesc')}
+              action={
+                <button className="btn sm primary" onClick={() => onNavigate({ name: 'new' })}>
+                  <IconPlus size={14} /> {t('new.analyze')}
+                </button>
+              }
+            />
+          </Card>
+          <Card>
+            <CardHead title={t('dashboard.monitored')} actions={<Badge tone="violet">0</Badge>} />
+            <EmptyState
+              compact
+              icon={<IconShield size={20} />}
+              title={t('dashboard.noMonitored')}
+              description={t('monitoring.emptyDesc')}
+              action={
+                <button className="btn sm" onClick={() => onNavigate({ name: 'monitoring' })}>
+                  {t('monitoring.add')}
+                </button>
+              }
+            />
+          </Card>
+        </div>
+        <div className="grid dashboard-secondary">
+          <Card>
+            <CardHead title={t('dashboard.recentFindings')} />
+            <p className="muted small">{t('dashboard.noFindings')}</p>
+          </Card>
+          <Card>
+            <CardHead title={t('dashboard.topTechnologies')} />
+            <BarList data={[]} empty={t('dashboard.noTechnologies')} />
+          </Card>
+        </div>
+        <Card>
+          <CardHead title={t('dashboard.activity')} />
+          <p className="muted small">{t('dashboard.noActivity')}</p>
+        </Card>
+      </div>
+    )
+  }
 
-  const rxSeries = history.map((point) => point.rx)
-  const txSeries = history.map((point) => point.tx)
-  const labels = history.map((point) => point.t)
-  const online = status?.internet ?? false
-  const degraded =
-    online && ((status?.latencyMs ?? 0) > (settings?.alerts.highLatencyMs ?? 120) || (status?.packetLoss ?? 0) > 5)
-  const tone = status?.checking ? 'info' : online ? (degraded ? 'warn' : 'ok') : 'danger'
-  const statusTitle = status?.checking
-    ? t('dash.status.checking')
-    : online
-      ? degraded
-        ? t('dash.status.degraded')
-        : t('dash.status.ok')
-      : t('dash.status.down')
-  const statusDescription = status?.checking
-    ? ''
-    : online
-      ? degraded
-        ? t('dash.status.degradedDesc')
-        : t('dash.status.okDesc')
-      : t('dash.status.downDesc')
-
-  const connectionLabel =
-    data?.network.connectionType === 'wifi'
-      ? t('dash.wifi')
-      : data?.network.connectionType === 'ethernet'
-        ? t('dash.ethernet')
-        : t('dash.connectionUnknown')
+  const severitySlices = (['high', 'medium', 'low', 'info'] as const).map((severity) => ({
+    label: t(`severity.${severity}` as TranslationKey),
+    value: data.severityCounts[severity],
+    color: SEVERITY_COLORS[severity]
+  }))
 
   return (
     <div className="page">
-      <div className="hero">
-        <div style={{ minWidth: 0 }}>
-          <div className="row" style={{ gap: 10 }}>
-            <Badge tone={tone as 'ok'} dot>
-              {statusTitle}
-            </Badge>
-            {data?.network.ssid ? <Badge tone="neutral">{data.network.ssid}</Badge> : null}
-            {settings && !settings.monitoring.enabled ? <Badge tone="warn">{t('dash.monitoringOff')}</Badge> : null}
-          </div>
-          <h2 style={{ marginTop: 10 }}>{statusTitle}</h2>
-          <p>{statusDescription}</p>
-          <div className="hero-metrics" style={{ marginTop: 16 }}>
-            <div className="hero-metric">
-              <div className="label">{t('dash.localIp')}</div>
-              <div className="value mono">{data?.network.localIp ?? '—'}</div>
-            </div>
-            <div className="hero-metric">
-              <div className="label">{t('dash.gateway')}</div>
-              <div className="value mono">{data?.network.gateway ?? '—'}</div>
-            </div>
-            <div className="hero-metric">
-              <div className="label">{t('dash.connection')}</div>
-              <div className="value">{connectionLabel}</div>
-            </div>
-            <div className="hero-metric">
-              <div className="label">{t('dash.latency')}</div>
-              <div className="value">{format.ms(status?.latencyMs)}</div>
-            </div>
-          </div>
-        </div>
-        <div className="radar">
-          <span className="radar-core" />
-        </div>
+      <PageHeader
+        title={t('dashboard.title')}
+        subtitle={t('dashboard.subtitle')}
+        actions={
+          <>
+            <button className="btn ghost" onClick={() => void reload()}>
+              <IconRefresh size={15} /> {t('common.refresh')}
+            </button>
+            <button className="btn primary" onClick={() => onNavigate({ name: 'new' })}>
+              <IconPlus size={16} /> {t('nav.new')}
+            </button>
+          </>
+        }
+      />
+
+      <div className="grid stats-grid">
+        <StatCard label={t('dashboard.totalDomains')} value={formatNumber(data.totals.domains, locale)} icon={<IconGlobe size={18} />} />
+        <StatCard label={t('dashboard.totalScans')} value={formatNumber(data.totals.scans, locale)} icon={<IconRadar size={18} />} tone="violet" />
+        <StatCard label={t('dashboard.totalTechnologies')} value={formatNumber(data.totals.technologies, locale)} icon={<IconLayers size={18} />} />
+        <StatCard label={t('dashboard.totalCertificates')} value={formatNumber(data.totals.certificates, locale)} icon={<IconCertificate size={18} />} tone="ok" />
+        <StatCard label={t('dashboard.totalServices')} value={formatNumber(data.totals.externalServices, locale)} icon={<IconExternal size={18} />} tone="warn" />
+        <StatCard label={t('dashboard.totalFindings')} value={formatNumber(data.totals.findings, locale)} icon={<IconAlert size={18} />} tone="danger" />
       </div>
 
-      <div className="grid cols-4">
-        <StatCard
-          label={t('dash.devicesDetected')}
-          value={data?.counts.total ?? 0}
-          icon={<IconDevices size={16} />}
-          footer={
-            <>
-              <span className="dot online" />
-              {data?.counts.online ?? 0} {t('common.online').toLowerCase()}
-            </>
-          }
-        />
-        <StatCard
-          label={t('dash.devicesActive')}
-          value={data?.counts.online ?? 0}
-          icon={<IconWifi size={16} />}
-          tone="ok"
-          footer={`${data?.counts.newDevices ?? 0} ${t('dash.newDevices').toLowerCase()}`}
-        />
-        <StatCard
-          label={t('dash.download')}
-          value={format.rate(traffic?.rxRate ?? 0)}
-          icon={<IconArrowDown size={16} />}
-          footer={`${t('dash.totalReceived')} · ${format.bytes(traffic?.rxTotal ?? 0)}`}
-          spark={<Sparkline values={rxSeries.length > 1 ? rxSeries : [0, 0]} color="#22d3ee" />}
-        />
-        <StatCard
-          label={t('dash.upload')}
-          value={format.rate(traffic?.txRate ?? 0)}
-          icon={<IconArrowUp size={16} />}
-          footer={`${t('dash.totalSent')} · ${format.bytes(traffic?.txTotal ?? 0)}`}
-          spark={<Sparkline values={txSeries.length > 1 ? txSeries : [0, 0]} color="#a78bfa" />}
-        />
-      </div>
-
-      <div className="grid split">
+      <div className="grid dashboard-main">
         <Card>
           <CardHead
-            title={t('dash.trafficTitle')}
-            subtitle={t('dash.trafficSubtitle')}
+            title={t('dashboard.recentScans')}
             actions={
-              <div className="chart-legend">
-                <span>
-                  <span className="legend-swatch" style={{ background: '#22d3ee' }} />
-                  {t('traffic.download')}
-                </span>
-                <span>
-                  <span className="legend-swatch" style={{ background: '#a78bfa' }} />
-                  {t('traffic.upload')}
-                </span>
-              </div>
-            }
-          />
-          <AreaChart
-            series={[
-              { name: t('traffic.download'), color: '#22d3ee', values: rxSeries },
-              { name: t('traffic.upload'), color: '#a78bfa', values: txSeries }
-            ]}
-            labels={labels}
-            height={230}
-            formatValue={(value) => format.rate(value)}
-            formatLabel={(value) => format.time(value)}
-            emptyLabel={t('traffic.noDataHint')}
-          />
-        </Card>
-
-        <Card>
-          <CardHead title={t('dash.deviceTypes')} subtitle={`${data?.counts.total ?? 0} ${t('devices.count')}`} />
-          {deviceTypes.length > 0 ? (
-            <Donut data={deviceTypes} centerLabel={t('devices.count')} centerValue={String(data?.counts.total ?? 0)} />
-          ) : (
-            <EmptyState icon={<IconDevices size={20} />} title={t('devices.noDevices')} description={t('devices.noDevicesHint')} />
-          )}
-        </Card>
-      </div>
-
-      <div className="grid cols-3">
-        <Card>
-          <CardHead
-            title={t('dash.latency')}
-            subtitle={t('dash.internet')}
-            actions={<Badge tone={online ? 'ok' : 'danger'}>{online ? t('dash.internetOk') : t('dash.internetDown')}</Badge>}
-          />
-          <div className="col" style={{ gap: 14 }}>
-            <div className="row between">
-              <span className="muted tiny">{t('dash.latency')}</span>
-              <strong className="tabular" style={{ fontSize: 20 }}>{format.ms(status?.latencyMs)}</strong>
-            </div>
-            <div className="row between">
-              <span className="muted tiny">{t('dash.gateway')}</span>
-              <span className="tabular">{format.ms(status?.gatewayLatencyMs)}</span>
-            </div>
-            <div className="row between">
-              <span className="muted tiny">{t('dash.jitter')}</span>
-              <span className="tabular">{format.ms(status?.jitterMs)}</span>
-            </div>
-            <div className="row between">
-              <span className="muted tiny">{t('dash.packetLoss')}</span>
-              <span className="tabular">{format.percent(status?.packetLoss)}</span>
-            </div>
-            <ProgressBar value={Math.max(4, 100 - Math.min(100, ((status?.latencyMs ?? 0) / 250) * 100))} />
-            <div className="tiny muted">
-              {t('dash.dns')} : {data?.network.dns.length ? data.network.dns.join(', ') : '—'}
-            </div>
-          </div>
-        </Card>
-
-        <Card>
-          <CardHead
-            title={t('dash.alertsTitle')}
-            actions={
-              <button className="btn sm ghost" onClick={() => onNavigate('alerts')}>
-                {t('dash.viewAlerts')}
+              <button className="btn sm ghost" onClick={() => onNavigate({ name: 'history' })}>
+                {t('common.view')}
               </button>
             }
           />
-          {alerts.length === 0 ? (
-            <EmptyState icon={<IconBell size={20} />} title={t('dash.noAlerts')} />
-          ) : (
-            <div className="list">
-              {alerts.slice(0, 4).map((alert) => (
-                <div key={alert.id} className="list-row">
-                  <span
-                    className="avatar sm"
-                    style={{
-                      color:
-                        alert.severity === 'critical'
-                          ? 'var(--danger)'
-                          : alert.severity === 'warning'
-                            ? 'var(--warn)'
-                            : 'var(--info)'
-                    }}
-                  >
-                    {alert.severity === 'critical' ? <IconX size={14} /> : alert.severity === 'warning' ? <IconAlert size={14} /> : <IconCheck size={14} />}
+          <div className="scan-list">
+            {data.recentScans.map((scan) => (
+              <button
+                key={scan.id}
+                className="scan-row"
+                onClick={() => onNavigate({ name: 'scan', id: scan.id, tab: 'overview' })}
+              >
+                {scan.score !== null ? (
+                  <ScoreRing value={scan.score} size={48} />
+                ) : (
+                  <span className="score-na">—</span>
+                )}
+                <span className="scan-row-main">
+                  <span className="scan-domain">{scan.domain}</span>
+                  <span className="scan-meta">
+                    {formatDateTime(scan.startedAt, locale)} · {scan.counts.technologies} tech · {scan.counts.findings} constat(s)
                   </span>
-                  <div className="grow">
-                    <div className="title truncate">{alert.title}</div>
-                    <div className="sub truncate">{alert.message}</div>
-                  </div>
-                  <span className="tiny muted">{format.relative(alert.createdAt)}</span>
+                </span>
+                <span className="scan-row-side">
+                  <Badge tone={scan.status === 'complete' ? 'ok' : scan.status === 'partial' ? 'warn' : scan.status === 'failed' ? 'danger' : 'info'}>
+                    {t(`scanStatus.${scan.status}`)}
+                  </Badge>
+                </span>
+              </button>
+            ))}
+          </div>
+        </Card>
+
+        <Card>
+          <CardHead title={t('dashboard.severityOverview')} subtitle={`${data.totals.findings} constat(s)`} />
+          <div className="row gap-md wrap center">
+            <Donut slices={severitySlices} />
+            <div className="legend">
+              {severitySlices.map((slice) => (
+                <div key={slice.label} className="legend-item">
+                  <span className="legend-dot" style={{ background: slice.color }} />
+                  <span>{slice.label}</span>
+                  <strong>{slice.value}</strong>
                 </div>
+              ))}
+            </div>
+          </div>
+        </Card>
+      </div>
+
+      <div className="grid dashboard-secondary">
+        <Card>
+          <CardHead title={t('dashboard.recentFindings')} />
+          {data.recentFindings.length === 0 ? (
+            <p className="muted small">{t('dashboard.noFindings')}</p>
+          ) : (
+            <div className="finding-mini-list">
+              {data.recentFindings.slice(0, 5).map((finding) => (
+                <button
+                  key={`${finding.scanId}-${finding.ruleId}-${finding.title}`}
+                  className="finding-mini"
+                  onClick={() => onNavigate({ name: 'scan', id: finding.scanId, tab: 'overview' })}
+                >
+                  <div className="row gap-sm center">
+                    <SeverityBadge severity={finding.severity} />
+                    <span className="finding-mini-title">{finding.title}</span>
+                  </div>
+                  <span className="tiny muted">{finding.domain} · {formatDateTime(finding.scanAt, locale)}</span>
+                </button>
               ))}
             </div>
           )}
         </Card>
 
         <Card>
-          <CardHead title={t('dash.quickActions')} />
-          <div className="col" style={{ gap: 8 }}>
-            <button className="btn" onClick={() => onNavigate('scanner')}>
-              <IconRadar size={16} />
-              {t('dash.scanNow')}
-            </button>
-            <button className="btn" onClick={() => onNavigate('map')}>
-              <IconMap size={16} />
-              {t('dash.openMap')}
-            </button>
-            <button className="btn" onClick={() => onNavigate('diagnostics')}>
-              <IconDiagnostics size={16} />
-              {t('dash.runDiagnostic')}
-            </button>
-            <button className="btn" onClick={() => onNavigate('traffic')}>
-              <IconTraffic size={16} />
-              {t('nav.traffic')}
-            </button>
-          </div>
-          <div className="divider" style={{ margin: '14px 0' }} />
-          <dl className="kv">
-            <dt>{t('dash.mac')}</dt>
-            <dd className="mono">{data?.network.mac ?? '—'}</dd>
-            <dt>{t('dash.publicIp')}</dt>
-            <dd className="mono">
-              {data?.network.publicIpEnabled ? (
-                data.network.publicIp ?? '—'
-              ) : (
-                <span className="muted">{t('dash.publicIpOff')}</span>
-              )}
-            </dd>
-            <dt>{t('dash.lastScan')}</dt>
-            <dd>
-              {data?.lastScan?.finishedAt ? (
-                <span className="row" style={{ gap: 6 }}>
-                  <IconShield size={13} />
-                  {format.relative(data.lastScan.finishedAt)}
-                </span>
-              ) : (
-                <span className="muted">{t('dash.noScan')}</span>
-              )}
-            </dd>
-          </dl>
+          <CardHead title={t('dashboard.topTechnologies')} />
+          <BarList
+            data={data.topTechnologies.map((entry, index) => ({
+              label: entry.name,
+              value: entry.count,
+              color: index % 2 === 0 ? 'var(--accent)' : 'var(--violet)'
+            }))}
+            empty={t('dashboard.noTechnologies')}
+          />
+        </Card>
+
+        <Card>
+          <CardHead title={t('dashboard.monitored')} actions={<Badge tone="violet">{data.monitored.length}</Badge>} />
+          {data.monitored.length === 0 ? (
+            <EmptyState
+              compact
+              icon={<IconShield size={20} />}
+              title={t('dashboard.noMonitored')}
+              description={t('monitoring.emptyDesc')}
+              action={
+                <button className="btn sm" onClick={() => onNavigate({ name: 'monitoring' })}>
+                  {t('monitoring.add')}
+                </button>
+              }
+            />
+          ) : (
+            <div className="monitored-list">
+              {data.monitored.slice(0, 6).map((entry) => (
+                <div key={entry.id} className="monitored-row">
+                  <span className="dot-ok" style={{ background: entry.enabled ? 'var(--ok)' : 'var(--muted)' }} />
+                  <span className="monitored-domain">{entry.domain}</span>
+                  <span className="tiny muted">
+                    {entry.lastScore !== null ? `${entry.lastScore}/100` : t('common.never')}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </Card>
       </div>
 
-      <SectionTitle title={t('traffic.interfaces')} hint={traffic?.source ?? ''} />
-      <div className="grid cols-auto">
-        {(traffic?.interfaces ?? []).slice(0, 4).map((iface) => (
-          <Card key={iface.name} hover>
-            <div className="row between">
-              <span className="row" style={{ gap: 8 }}>
-                <IconGlobe size={15} />
-                <strong className="truncate">{iface.name}</strong>
-              </span>
-              <span className="tiny muted">{format.bytes(iface.rxTotal + iface.txTotal)}</span>
-            </div>
-            <div className="row between" style={{ marginTop: 10 }}>
-              <span className="tiny muted">↓ {format.rate(iface.rxRate)}</span>
-              <span className="tiny muted">↑ {format.rate(iface.txRate)}</span>
-            </div>
-          </Card>
-        ))}
-        {(traffic?.interfaces ?? []).length === 0 ? (
-          <Card>
-            <EmptyState icon={<IconGlobe size={20} />} title={t('traffic.noData')} description={t('traffic.noDataHint')} />
-          </Card>
-        ) : null}
-      </div>
+      <Card>
+        <CardHead title={t('dashboard.activity')} />
+        {data.activity.length === 0 ? (
+          <p className="muted small">{t('dashboard.noActivity')}</p>
+        ) : (
+          <Timeline
+            items={data.activity.map((item) => ({
+              id: item.id,
+              at: item.at,
+              title: `${item.domain} — ${item.title}`,
+              detail: item.detail,
+              tone: item.severity === 'high' ? 'danger' : item.severity === 'medium' ? 'warn' : '',
+              onClick: item.scanId ? () => onNavigate({ name: 'scan', id: item.scanId as number, tab: 'overview' }) : undefined
+            }))}
+          />
+        )}
+      </Card>
     </div>
   )
 }

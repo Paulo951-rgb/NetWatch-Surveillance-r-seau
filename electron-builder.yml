@@ -1,6 +1,6 @@
-appId: com.netwatch.app
-productName: NetWatch
-copyright: Copyright © 2026 NetWatch
+appId: com.internetdna.app
+productName: InternetDNA
+copyright: Copyright © 2026 InternetDNA
 
 directories:
   buildResources: build
@@ -16,8 +16,6 @@ asarUnpack:
   - node_modules/better-sqlite3/**
 
 extraResources:
-  - from: resources/oui.json
-    to: oui.json
   - from: resources/icon.png
     to: icon.png
   - from: resources/tray.png
@@ -38,8 +36,8 @@ win:
     - target: portable
       arch:
         - x64
-  artifactName: NetWatch-${version}-${arch}.${ext}
-  legalTrademarks: NetWatch
+  artifactName: InternetDNA-${version}-${arch}.${ext}
+  legalTrademarks: InternetDNA
 
 nsis:
   oneClick: false
@@ -48,13 +46,13 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: NetWatch
-  uninstallDisplayName: NetWatch
+  shortcutName: InternetDNA
+  uninstallDisplayName: InternetDNA
   deleteAppDataOnUninstall: false
-  artifactName: NetWatch-${version}-setup.${ext}
+  artifactName: InternetDNA-${version}-setup.${ext}
 
 portable:
-  artifactName: NetWatch-${version}-portable.${ext}
+  artifactName: InternetDNA-${version}-portable.${ext}
 
 linux:
   icon: build/icon.png
@@ -64,7 +62,7 @@ linux:
   category: Network
   target:
     - AppImage
-  artifactName: NetWatch-${version}-${arch}.${ext}
+  artifactName: InternetDNA-${version}-${arch}.${ext}
 
 mac:
   icon: build/icon.png
@@ -74,4 +72,4 @@ mac:
   category: public.app-category.utilities
   target:
     - dmg
-  artifactName: NetWatch-${version}-${arch}.${ext}
+  artifactName: InternetDNA-${version}-${arch}.${ext}

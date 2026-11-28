@@ -45,7 +45,6 @@ export function useAsync<T>(loader: () => Promise<T>, deps: unknown[] = []): Asy
   return { data, loading, error, reload, setData }
 }
 
-/** Intervalle simple respectant le démontage. */
 export function useInterval(callback: () => void, delay: number | null): void {
   const saved = useRef(callback)
   useEffect(() => {

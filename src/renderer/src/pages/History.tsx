@@ -1,182 +1,241 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import type { EventCategory, ExportDataset, HistoryEvent } from '@shared/types'
-import { useI18n, useFormat, categoryText } from '../i18n'
+import type { ScanStatus, ScanSummary } from '@shared/types'
+import type { Route } from '../components/layout'
+import { useI18n } from '../i18n'
+import { useAsync } from '../hooks/useAsync'
 import { useToast } from '../hooks/useToast'
-import { Badge, Card, CardHead, EmptyState, Segmented } from '../components/ui'
-import { IconDatabase, IconDownload, IconFile, IconHistory, IconSearch } from '../components/Icons'
+import {
+  Badge,
+  Card,
+  EmptyState,
+  Modal,
+  PageHeader,
+  ScoreRing,
+  Segmented,
+  Skeleton
+} from '../components/ui'
+import { IconClock, IconExternal, IconPlus, IconRefresh, IconTrash, IconX } from '../components/Icons'
+import { formatDateTime, formatMs } from '../lib/format'
+import { cleanError } from '../lib/errors'
 
-type RangeKey = '7' | '30' | '90' | 'all'
-const CATEGORIES: EventCategory[] = ['device', 'network', 'alert', 'scan', 'system', 'traffic']
+const PAGE_SIZE = 20
 
-export default function History(): ReactNode {
-  const { t, language } = useI18n()
-  const format = useFormat()
+export default function History({ onNavigate }: { onNavigate: (route: Route) => void }): ReactNode {
+  const { t } = useI18n()
   const toast = useToast()
-  const [range, setRange] = useState<RangeKey>('7')
-  const [categories, setCategories] = useState<EventCategory[]>([])
   const [search, setSearch] = useState('')
-  const [events, setEvents] = useState<HistoryEvent[]>([])
-  const [total, setTotal] = useState(0)
-  const [limit, setLimit] = useState(100)
-
-  const from = range === 'all' ? undefined : Date.now() - Number(range) * 24 * 60 * 60_000
-
-  const load = async (): Promise<void> => {
-    const page = await window.netwatch.getHistory({
-      from,
-      categories: categories.length > 0 ? categories : undefined,
-      search: search.trim() || undefined,
-      limit,
-      offset: 0
-    })
-    setEvents(page.events)
-    setTotal(page.total)
-  }
+  const [domain, setDomain] = useState('')
+  const [status, setStatus] = useState<ScanStatus | 'all'>('all')
+  const [sort, setSort] = useState<'recent' | 'oldest' | 'score'>('recent')
+  const [offset, setOffset] = useState(0)
+  const [pendingDelete, setPendingDelete] = useState<ScanSummary | null>(null)
 
   useEffect(() => {
-    void load()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [range, categories, search, limit])
+    const timer = window.setTimeout(() => {
+      setDomain(search.trim())
+      setOffset(0)
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [search])
 
-  const exportData = async (dataset: ExportDataset, formatType: 'csv' | 'json'): Promise<void> => {
+  const { data, loading, error, reload } = useAsync(
+    () => window.internetdna.listScans({ domain: domain || undefined, status, sort, limit: PAGE_SIZE, offset }),
+    [domain, status, sort, offset]
+  )
+
+  const remove = async (): Promise<void> => {
+    if (!pendingDelete) return
     try {
-      const result = await window.netwatch.exportData({ dataset, format: formatType, from, to: Date.now() })
-      if (result.canceled) return
-      toast.success(t('toast.exported'), t('toast.exportedBody', { rows: result.rows }))
-    } catch (error) {
-      toast.error(t('toast.exportFailed'), error instanceof Error ? error.message : undefined)
+      await window.internetdna.deleteScan(pendingDelete.id)
+      toast.push('success', t('common.saved'))
+      setPendingDelete(null)
+      void reload()
+    } catch (cause) {
+      toast.push('error', cleanError(cause))
     }
   }
 
-  const toggleCategory = (category: EventCategory): void => {
-    setCategories((current) =>
-      current.includes(category) ? current.filter((entry) => entry !== category) : [...current, category]
-    )
-  }
+  const total = data?.total ?? 0
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  const currentPage = Math.floor(offset / PAGE_SIZE) + 1
 
   return (
     <div className="page">
+      <PageHeader
+        title={t('history.title')}
+        subtitle={t('history.subtitle')}
+        actions={
+          <>
+            <button className="btn ghost sm" onClick={() => void reload()}>
+              <IconRefresh size={14} />
+            </button>
+            <button className="btn primary sm" onClick={() => onNavigate({ name: 'new' })}>
+              <IconPlus size={15} /> {t('nav.new')}
+            </button>
+          </>
+        }
+      />
+
       <Card>
         <div className="toolbar">
-          <Segmented
-            value={range}
-            onChange={setRange}
-            options={[
-              { value: '7', label: t('history.last7') },
-              { value: '30', label: t('history.last30') },
-              { value: '90', label: t('history.last90') },
-              { value: 'all', label: t('history.all') }
-            ]}
-          />
-          <div className="search grow">
-            <IconSearch size={15} />
+          <div className="toolbar-search">
             <input
               className="input"
-              placeholder={t('history.searchPlaceholder')}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
+              placeholder={t('history.search')}
+              aria-label={t('history.search')}
             />
+            {search ? (
+              <button className="input-clear" onClick={() => setSearch('')} aria-label={t('common.reset')}>
+                <IconX size={14} />
+              </button>
+            ) : null}
           </div>
-          <button className="btn" onClick={() => void exportData('events', 'csv')}>
-            <IconDownload size={15} />
-            {t('history.exportCsv')}
-          </button>
-          <button className="btn" onClick={() => void exportData('events', 'json')}>
-            <IconFile size={15} />
-            {t('history.exportJson')}
-          </button>
+          <Segmented
+            value={status}
+            onChange={(next) => {
+              setStatus(next)
+              setOffset(0)
+            }}
+            options={[
+              { value: 'all', label: t('common.all') },
+              { value: 'complete', label: t('scanStatus.complete') },
+              { value: 'partial', label: t('scanStatus.partial') },
+              { value: 'failed', label: t('scanStatus.failed') }
+            ]}
+          />
+          <select
+            className="input sm"
+            value={sort}
+            onChange={(event) => {
+              setSort(event.target.value as typeof sort)
+              setOffset(0)
+            }}
+            aria-label={t('common.filter')}
+          >
+            <option value="recent">{t('history.sortRecent')}</option>
+            <option value="oldest">{t('history.sortOldest')}</option>
+            <option value="score">{t('history.sortScore')}</option>
+          </select>
+          <div className="spacer" />
+          <span className="tiny muted">{t('history.total', { count: total })}</span>
         </div>
-        <div className="row wrap" style={{ gap: 6, marginTop: 12 }}>
-          {CATEGORIES.map((category) => (
-            <button
-              key={category}
-              className={`chip${categories.includes(category) ? ' active' : ''}`}
-              onClick={() => toggleCategory(category)}
-            >
-              {categoryText(language, category)}
-            </button>
-          ))}
-          <span className="tiny muted" style={{ marginLeft: 'auto' }}>
-            {total} {t('history.total')}
-          </span>
-        </div>
-      </Card>
 
-      <Card className="pad-0">
-        <div className="table-wrap" style={{ border: 0 }}>
-          <table className="data">
-            <thead>
-              <tr>
-                <th style={{ width: 170 }}>{t('common.date')}</th>
-                <th style={{ width: 120 }}>{t('history.category')}</th>
-                <th>{t('common.description')}</th>
-                <th style={{ width: 180 }}>{t('common.device')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {events.length === 0 ? (
+        {loading ? (
+          <div className="stack">
+            {Array.from({ length: 6 }).map((_, index) => (
+              <Skeleton key={index} height={54} />
+            ))}
+          </div>
+        ) : error ? (
+          <EmptyState
+            icon={<IconRefresh size={22} />}
+            title={t('error.loadFailed')}
+            description={error}
+            action={<button className="btn" onClick={() => void reload()}>{t('common.retry')}</button>}
+          />
+        ) : !data || data.items.length === 0 ? (
+          <EmptyState
+            icon={<IconClock size={26} />}
+            title={t('history.emptyTitle')}
+            description={t('history.emptyDesc')}
+            action={
+              <button className="btn primary" onClick={() => onNavigate({ name: 'new' })}>
+                <IconPlus size={16} /> {t('new.analyze')}
+              </button>
+            }
+          />
+        ) : (
+          <div className="table-wrap">
+            <table className="table history-table">
+              <thead>
                 <tr>
-                  <td colSpan={4}>
-                    <EmptyState icon={<IconHistory size={20} />} title={t('history.noEvents')} description={t('history.noEventsHint')} />
-                  </td>
+                  <th>{t('common.domain')}</th>
+                  <th>{t('common.date')}</th>
+                  <th>{t('common.status')}</th>
+                  <th>{t('history.scoreColumn')}</th>
+                  <th>{t('history.techColumn')}</th>
+                  <th>{t('results.findings')}</th>
+                  <th>{t('results.duration')}</th>
+                  <th>{t('common.actions')}</th>
                 </tr>
-              ) : (
-                events.map((event) => (
-                  <tr key={event.id}>
-                    <td className="tiny muted tabular">{format.dateTime(event.createdAt)}</td>
+              </thead>
+              <tbody>
+                {data.items.map((scan) => (
+                  <tr key={scan.id} className="clickable" onClick={() => onNavigate({ name: 'scan', id: scan.id, tab: 'overview' })}>
                     <td>
-                      <Badge
-                        tone={
-                          event.category === 'alert'
-                            ? 'warn'
-                            : event.category === 'device'
-                              ? 'accent'
-                              : event.category === 'network'
-                                ? 'info'
-                                : 'neutral'
-                        }
-                      >
-                        {categoryText(language, event.category)}
+                      <div className="mono small">{scan.domain}</div>
+                      <div className="tiny muted">{scan.trigger === 'scheduled' ? t('trigger.scheduled') : t('trigger.manual')}</div>
+                    </td>
+                    <td className="tiny muted">{formatDateTime(scan.startedAt)}</td>
+                    <td>
+                      <Badge tone={scan.status === 'complete' ? 'ok' : scan.status === 'partial' ? 'warn' : scan.status === 'failed' ? 'danger' : 'info'}>
+                        {t(`scanStatus.${scan.status}`)}
                       </Badge>
                     </td>
-                    <td>{event.message}</td>
-                    <td className="tiny muted truncate">{event.deviceName ?? '—'}</td>
+                    <td>
+                      {scan.score !== null ? <ScoreRing value={scan.score} size={38} /> : <span className="muted">—</span>}
+                    </td>
+                    <td className="tiny">{scan.counts.technologies}</td>
+                    <td className="tiny">{scan.counts.findings}</td>
+                    <td className="tiny muted">{formatMs(scan.durationMs)}</td>
+                    <td>
+                      <div className="row gap-xs" onClick={(event) => event.stopPropagation()}>
+                        <button className="btn icon sm ghost" title={t('history.view')} onClick={() => onNavigate({ name: 'scan', id: scan.id, tab: 'overview' })}>
+                          <IconExternal size={14} />
+                        </button>
+                        <button className="btn icon sm ghost" title={t('history.compare')} onClick={() => onNavigate({ name: 'scan', id: scan.id, tab: 'compare' })}>
+                          <IconRefresh size={14} />
+                        </button>
+                        <button className="btn icon sm ghost danger" title={t('history.delete')} onClick={() => setPendingDelete(scan)}>
+                          <IconTrash size={14} />
+                        </button>
+                      </div>
+                    </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-        {events.length < total ? (
-          <div className="row" style={{ justifyContent: 'center', padding: 12 }}>
-            <button className="btn" onClick={() => setLimit((current) => current + 100)}>
-              {t('history.loadMore')}
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {total > PAGE_SIZE ? (
+          <div className="pagination">
+            <button className="btn sm ghost" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE_SIZE))}>
+              {t('common.previous')}
+            </button>
+            <span className="tiny muted">{t('common.page')} {currentPage} {t('common.of')} {pageCount}</span>
+            <button
+              className="btn sm ghost"
+              disabled={offset + PAGE_SIZE >= total}
+              onClick={() => setOffset(offset + PAGE_SIZE)}
+            >
+              {t('common.next')}
             </button>
           </div>
         ) : null}
       </Card>
 
-      <Card>
-        <CardHead title={t('history.exportTitle')} subtitle={t('set.dataManagement')} />
-        <div className="row wrap" style={{ gap: 9 }}>
-          <button className="btn" onClick={() => void exportData('devices', 'csv')}>
-            <IconDatabase size={15} />
-            {t('history.devicesExport')}
-          </button>
-          <button className="btn" onClick={() => void exportData('alerts', 'csv')}>
-            <IconDatabase size={15} />
-            {t('history.alertsExport')}
-          </button>
-          <button className="btn" onClick={() => void exportData('traffic', 'csv')}>
-            <IconDatabase size={15} />
-            {t('history.trafficExport')}
-          </button>
-          <button className="btn" onClick={() => void exportData('connections', 'csv')}>
-            <IconDatabase size={15} />
-            {t('history.connectionsExport')}
-          </button>
-        </div>
-      </Card>
+      {pendingDelete ? (
+        <Modal
+          title={t('history.delete')}
+          onClose={() => setPendingDelete(null)}
+          footer={
+            <>
+              <button className="btn ghost" onClick={() => setPendingDelete(null)}>
+                {t('common.cancel')}
+              </button>
+              <button className="btn danger" onClick={() => void remove()}>
+                {t('common.delete')}
+              </button>
+            </>
+          }
+        >
+          <p>{t('common.confirmDelete')}</p>
+          <p className="small muted">{pendingDelete.domain} · {formatDateTime(pendingDelete.startedAt)}</p>
+        </Modal>
+      ) : null}
     </div>
   )
 }
