@@ -1,560 +1,321 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import type { AppInfo, MonitoringProfile } from '@shared/types'
+import { useState, type ReactNode } from 'react'
+import type { DatabaseIntegrity } from '@shared/types'
+import type { DataStats } from '@shared/ipc'
 import { useI18n } from '../i18n'
 import { useSettings } from '../hooks/useSettings'
+import { useAsync } from '../hooks/useAsync'
 import { useToast } from '../hooks/useToast'
-import type { DataStats } from '@shared/ipc'
-import { Badge, Card, CardHead, Modal, Segmented, SettingRow, Switch } from '../components/ui'
 import {
-  IconAlert,
-  IconDatabase,
-  IconFile,
-  IconFolder,
-  IconLock,
-  IconMoon,
-  IconPlus,
-  IconRefresh,
-  IconSun,
-  IconTrash
-} from '../components/Icons'
+  Badge,
+  Card,
+  CardHead,
+  CopyButton,
+  Modal,
+  Note,
+  PageHeader,
+  Segmented,
+  SettingRow,
+  Skeleton,
+  Switch
+} from '../components/ui'
+import { IconDatabase, IconFolder, IconRefresh, IconShield } from '../components/Icons'
+import { formatBytes, formatDateTime } from '../lib/format'
+import { cleanError } from '../lib/errors'
 
 export default function Settings(): ReactNode {
   const { t } = useI18n()
   const toast = useToast()
-  const { settings, profiles, update, reset, applyProfile, saveProfile, deleteProfile } = useSettings()
-  const [info, setInfo] = useState<AppInfo | null>(null)
-  const [stats, setStats] = useState<DataStats | null>(null)
-  const [purgeDays, setPurgeDays] = useState(30)
-  const [confirm, setConfirm] = useState<'reset' | 'resetData' | null>(null)
-  const [profileName, setProfileName] = useState('')
-  const [profileDesc, setProfileDesc] = useState('')
+  const { settings, update, reset } = useSettings()
+  const { data: stats, loading: statsLoading, reload: reloadStats } = useAsync<DataStats>(
+    () => window.internetdna.getDataStats(),
+    []
+  )
+  const [integrity, setIntegrity] = useState<DatabaseIntegrity | null>(null)
+  const [checking, setChecking] = useState(false)
+  const [resetOpen, setResetOpen] = useState(false)
 
-  const loadStats = async (): Promise<void> => {
-    setStats(await window.netwatch.getDataStats())
-  }
-
-  useEffect(() => {
-    void window.netwatch.getAppInfo().then(setInfo)
-    void loadStats()
-  }, [])
+  if (!settings) return <Skeleton height={400} />
 
   const save = async (patch: Record<string, unknown>): Promise<void> => {
-    await update(patch)
-    toast.success(t('set.settingsSaved'))
+    try {
+      await update(patch)
+      toast.push('success', t('settings.saved'))
+    } catch (cause) {
+      toast.push('error', t('settings.savedError'), cleanError(cause))
+    }
   }
 
-  const runDbAction = (action: () => Promise<void>): void => {
-    void action().catch((error: unknown) => {
-      toast.error(t('common.error'), error instanceof Error ? error.message : undefined)
-    })
+  const check = async (): Promise<void> => {
+    setChecking(true)
+    try {
+      const result = await window.internetdna.checkDatabase()
+      setIntegrity(result)
+      toast.push(result.ok ? 'success' : 'error', result.ok ? t('settings.integrityOk') : t('settings.integrityError', { message: result.messages.join('; ') }))
+    } catch (cause) {
+      toast.push('error', cleanError(cause))
+    } finally {
+      setChecking(false)
+    }
   }
 
-  if (!settings) return null
+  const backup = async (): Promise<void> => {
+    try {
+      const result = await window.internetdna.backupDatabase()
+      toast.push('success', t('reports.success', { path: result.path }))
+      void reloadStats()
+    } catch (cause) {
+      toast.push('error', cleanError(cause))
+    }
+  }
+
+  const restore = async (): Promise<void> => {
+    try {
+      const result = await window.internetdna.restoreDatabase()
+      if (result.restored) toast.push('success', result.message)
+      else toast.push('info', result.message)
+    } catch (cause) {
+      toast.push('error', cleanError(cause))
+    }
+  }
+
+  const wipe = async (): Promise<void> => {
+    try {
+      await window.internetdna.resetData()
+      setResetOpen(false)
+      toast.push('success', t('settings.resetDone'))
+      void reloadStats()
+    } catch (cause) {
+      toast.push('error', cleanError(cause))
+    }
+  }
 
   return (
     <div className="page">
-      <div className="grid cols-2">
+      <PageHeader title={t('settings.title')} subtitle={t('settings.subtitle')} />
+
+      <div className="grid two-col">
         <Card>
-          <CardHead title={t('set.section.general')} />
-          <div className="settings-group">
-            <SettingRow label={t('set.theme')}>
-              <Segmented
-                value={settings.theme}
-                onChange={(value) => void save({ theme: value })}
-                options={[
-                  { value: 'dark', label: <span className="row" style={{ gap: 5 }}><IconMoon size={13} />{t('set.themeDark')}</span> },
-                  { value: 'light', label: <span className="row" style={{ gap: 5 }}><IconSun size={13} />{t('set.themeLight')}</span> }
-                ]}
-              />
-            </SettingRow>
-            <SettingRow label={t('set.language')} wide>
-              <select
-                className="select"
-                value={settings.language}
-                onChange={(event) => void save({ language: event.target.value })}
-              >
-                <option value="fr">{t('set.french')}</option>
-                <option value="en">{t('set.english')}</option>
-              </select>
-            </SettingRow>
-          </div>
+          <CardHead title={t('settings.language')} subtitle={t('settings.languageDesc')} />
+          <SettingRow label={t('settings.language')}>
+            <Segmented
+              value={settings.language}
+              onChange={(value) => void save({ language: value })}
+              options={[
+                { value: 'fr', label: 'Français' },
+                { value: 'en', label: 'English' }
+              ]}
+            />
+          </SettingRow>
+          <SettingRow label={t('settings.theme')}>
+            <Segmented
+              value={settings.theme}
+              onChange={(value) => void save({ theme: value })}
+              options={[
+                { value: 'dark', label: t('settings.themeDark') },
+                { value: 'light', label: t('settings.themeLight') }
+              ]}
+            />
+          </SettingRow>
+          <SettingRow label={t('settings.minimizeToTray')}>
+            <Switch
+              checked={settings.startup.minimizeToTray}
+              onChange={(value) => void save({ startup: { minimizeToTray: value } })}
+            />
+          </SettingRow>
         </Card>
 
         <Card>
-          <CardHead title={t('set.section.monitoring')} />
-          <div className="settings-group">
-            <SettingRow label={t('set.monitoringEnabled')} description={t('set.monitoringEnabledDesc')}>
-              <Switch
-                checked={settings.monitoring.enabled}
-                onChange={(value) => void save({ monitoring: { enabled: value } })}
-              />
-            </SettingRow>
-            <SettingRow label={t('set.background')} description={t('set.backgroundDesc')}>
-              <Switch
-                checked={settings.monitoring.backgroundWhenMinimized}
-                onChange={(value) => void save({ monitoring: { backgroundWhenMinimized: value } })}
-              />
-            </SettingRow>
-            <SettingRow label={t('set.trafficInterval')} wide>
-              <input
-                type="number"
-                className="input"
-                min={500}
-                max={60000}
-                step={500}
-                value={settings.monitoring.trafficIntervalMs}
-                onChange={(event) => void save({ monitoring: { trafficIntervalMs: Number(event.target.value) } })}
-              />
-            </SettingRow>
-            <SettingRow label={t('set.latencyInterval')} wide>
-              <input
-                type="number"
-                className="input"
-                min={2000}
-                max={300000}
-                step={1000}
-                value={settings.monitoring.latencyIntervalMs}
-                onChange={(event) => void save({ monitoring: { latencyIntervalMs: Number(event.target.value) } })}
-              />
-            </SettingRow>
-            <SettingRow label={t('set.connectionsInterval')} wide>
-              <input
-                type="number"
-                className="input"
-                min={1000}
-                max={300000}
-                step={1000}
-                value={settings.monitoring.connectionsIntervalMs}
-                onChange={(event) => void save({ monitoring: { connectionsIntervalMs: Number(event.target.value) } })}
-              />
-            </SettingRow>
-            <SettingRow label={t('set.refreshInterval')} wide>
-              <input
-                type="number"
-                className="input"
-                min={1000}
-                max={60000}
-                step={500}
-                value={settings.monitoring.refreshIntervalMs}
-                onChange={(event) => void save({ monitoring: { refreshIntervalMs: Number(event.target.value) } })}
-              />
-            </SettingRow>
-          </div>
+          <CardHead title={t('settings.monitoringSection')} subtitle={t('monitoring.note')} />
+          <SettingRow label={t('settings.monitoringEnabled')} description={t('settings.monitoringEnabledDesc')}>
+            <Switch checked={settings.monitoring.enabled} onChange={(value) => void save({ monitoring: { enabled: value } })} />
+          </SettingRow>
+          <SettingRow label={t('settings.defaultInterval')}>
+            <select
+              className="input sm"
+              value={settings.monitoring.defaultIntervalHours}
+              onChange={(event) => void save({ monitoring: { defaultIntervalHours: Number(event.target.value) } })}
+            >
+              {[6, 12, 24, 48, 72, 168].map((hours) => (
+                <option key={hours} value={hours}>{t('monitoring.intervalLabel', { hours })}</option>
+              ))}
+            </select>
+          </SettingRow>
+          <SettingRow label={t('settings.notifyChanges')}>
+            <Switch
+              checked={settings.monitoring.notifyOnChanges}
+              onChange={(value) => void save({ monitoring: { notifyOnChanges: value } })}
+            />
+          </SettingRow>
+          <SettingRow label={t('settings.notifySeverity')}>
+            <select
+              className="input sm"
+              value={settings.monitoring.notifyOnSeverity}
+              onChange={(event) => void save({ monitoring: { notifyOnSeverity: event.target.value } })}
+            >
+              <option value="info">{t('severity.info')}</option>
+              <option value="low">{t('severity.low')}</option>
+              <option value="medium">{t('severity.medium')}</option>
+              <option value="high">{t('severity.high')}</option>
+            </select>
+          </SettingRow>
         </Card>
       </div>
 
       <Card>
-        <CardHead title={t('set.section.scanning')} subtitle={t('set.autoScanDesc')} />
-        <div className="settings-group">
-          <SettingRow label={t('set.autoScan')} description={t('set.autoScanDesc')}>
-            <Switch
-              checked={settings.scanning.autoScan}
-              onChange={(value) => void save({ scanning: { autoScan: value } })}
-            />
-          </SettingRow>
-          <SettingRow label={t('set.scanInterval')} wide>
-            <input
-              type="number"
-              className="input"
-              min={1}
-              max={1440}
-              value={settings.scanning.intervalMinutes}
-              onChange={(event) => void save({ scanning: { intervalMinutes: Number(event.target.value) } })}
-            />
-          </SettingRow>
-          <SettingRow label={t('set.scanRange')} wide>
-            <input
-              className="input mono"
-              placeholder="auto"
-              value={settings.scanning.range}
-              onChange={(event) => void save({ scanning: { range: event.target.value } })}
-            />
-          </SettingRow>
-          <SettingRow label={t('set.concurrency')} wide>
-            <input
-              type="number"
-              className="input"
-              min={1}
-              max={64}
-              value={settings.scanning.concurrency}
-              onChange={(event) => void save({ scanning: { concurrency: Number(event.target.value) } })}
-            />
-          </SettingRow>
-          <SettingRow label={t('set.resolveHostnames')} description={t('set.resolveHostnamesDesc')}>
-            <Switch
-              checked={settings.scanning.resolveHostnames}
-              onChange={(value) => void save({ scanning: { resolveHostnames: value } })}
-            />
-          </SettingRow>
-          <SettingRow label={t('set.probePorts')} description={t('set.probePortsDesc')}>
-            <Switch
-              checked={settings.scanning.probePorts}
-              onChange={(value) => void save({ scanning: { probePorts: value } })}
-            />
-          </SettingRow>
-        </div>
+        <CardHead title={t('settings.analysis')} />
+
+        <SettingRow label={t('settings.timeout')} description={t('settings.timeoutDesc')}>
+          <select
+            className="input sm"
+            value={settings.analysis.timeoutMs}
+            onChange={(event) => void save({ analysis: { timeoutMs: Number(event.target.value) } })}
+          >
+            {[5000, 8000, 12000, 20000, 30000].map((value) => (
+              <option key={value} value={value}>{value / 1000} s</option>
+            ))}
+          </select>
+        </SettingRow>
+        <SettingRow label={t('settings.maxBody')}>
+          <select
+            className="input sm"
+            value={settings.analysis.maxBodyBytes}
+            onChange={(event) => void save({ analysis: { maxBodyBytes: Number(event.target.value) } })}
+          >
+            {[512 * 1024, 1024 * 1024, 2 * 1024 * 1024, 4 * 1024 * 1024, 8 * 1024 * 1024].map((value) => (
+              <option key={value} value={value}>{formatBytes(value)}</option>
+            ))}
+          </select>
+        </SettingRow>
+        <SettingRow label={t('settings.redirects')}>
+          <select
+            className="input sm"
+            value={settings.analysis.followRedirects}
+            onChange={(event) => void save({ analysis: { followRedirects: Number(event.target.value) } })}
+          >
+            {[0, 1, 2, 3, 4, 5].map((value) => (
+              <option key={value} value={value}>{value}</option>
+            ))}
+          </select>
+        </SettingRow>
+        <SettingRow label={t('settings.subdomains')} description={t('settings.subdomainsDesc')}>
+          <Switch
+            checked={settings.analysis.collectSubdomains}
+            onChange={(value) => void save({ analysis: { collectSubdomains: value } })}
+          />
+        </SettingRow>
+        <SettingRow label={t('settings.ipRdap')} description={t('infra.reliability')}>
+          <Switch
+            checked={settings.analysis.resolveIpRdap}
+            onChange={(value) => void save({ analysis: { resolveIpRdap: value } })}
+          />
+        </SettingRow>
+        <SettingRow label={t('settings.reverseDns')} description={t('settings.reverseDnsDesc')}>
+          <Switch
+            checked={settings.analysis.collectReverseDns}
+            onChange={(value) => void save({ analysis: { collectReverseDns: value } })}
+          />
+        </SettingRow>
+        <SettingRow label={t('settings.storeHeaders')} description={t('settings.storeHeadersDesc')}>
+          <Switch
+            checked={settings.privacy.storeRawHeaders}
+            onChange={(value) => void save({ privacy: { storeRawHeaders: value } })}
+          />
+        </SettingRow>
       </Card>
-
-      <div className="grid cols-2">
-        <Card>
-          <CardHead title={t('set.section.startup')} />
-          <div className="settings-group">
-            <SettingRow label={t('set.launchAtLogin')}>
-              <Switch
-                checked={settings.startup.launchAtLogin}
-                onChange={(value) => void save({ startup: { launchAtLogin: value } })}
-              />
-            </SettingRow>
-            <SettingRow label={t('set.startMinimized')}>
-              <Switch
-                checked={settings.startup.startMinimized}
-                onChange={(value) => void save({ startup: { startMinimized: value } })}
-              />
-            </SettingRow>
-            <SettingRow label={t('set.minimizeToTray')} description={t('set.minimizeToTrayDesc')}>
-              <Switch
-                checked={settings.startup.minimizeToTray}
-                onChange={(value) => void save({ startup: { minimizeToTray: value } })}
-              />
-            </SettingRow>
-          </div>
-        </Card>
-
-        <Card>
-          <CardHead title={t('set.section.privacy')} subtitle={t('set.aboutText')} />
-          <div className="settings-group">
-            <SettingRow label={t('set.allowPublicIp')} description={t('set.allowPublicIpDesc')}>
-              <Switch
-                checked={settings.privacy.allowPublicIp}
-                onChange={(value) => void save({ privacy: { allowPublicIp: value } })}
-              />
-            </SettingRow>
-            <SettingRow label={t('set.strictLocal')} description={t('set.strictLocalDesc')}>
-              <Switch
-                checked={settings.privacy.strictLocal}
-                onChange={(value) => void save({ privacy: { strictLocal: value } })}
-              />
-            </SettingRow>
-            <SettingRow label={t('set.allowExternalPing')} description={t('set.allowExternalPingDesc')}>
-              <Switch
-                checked={settings.privacy.allowExternalPing}
-                onChange={(value) => void save({ privacy: { allowExternalPing: value } })}
-              />
-            </SettingRow>
-            <SettingRow label={t('set.notifications')}>
-              <Switch
-                checked={settings.notifications.enabled}
-                onChange={(value) => void save({ notifications: { enabled: value } })}
-              />
-            </SettingRow>
-            <SettingRow label={t('set.nativeNotifications')}>
-              <Switch
-                checked={settings.notifications.native}
-                onChange={(value) => void save({ notifications: { native: value } })}
-              />
-            </SettingRow>
-            <SettingRow label={t('set.minSeverity')} wide>
-              <select
-                className="select"
-                value={settings.notifications.minSeverity}
-                onChange={(event) => void save({ notifications: { minSeverity: event.target.value } })}
-              >
-                <option value="info">{t('alerts.severity.info')}</option>
-                <option value="warning">{t('alerts.severity.warning')}</option>
-                <option value="critical">{t('alerts.severity.critical')}</option>
-              </select>
-            </SettingRow>
-          </div>
-        </Card>
-      </div>
 
       <Card>
         <CardHead
-          title={t('set.section.retention')}
-          subtitle={`${t('set.database')} : ${stats ? Math.round(stats.databaseSizeBytes / 1024) : 0} Ko`}
+          title={t('settings.data')}
+          subtitle={stats ? `${formatBytes(stats.databaseSizeBytes)} · ${stats.scans} ${t('history.scans').toLowerCase()}` : undefined}
           actions={
-            <button className="btn sm" onClick={() => void window.netwatch.openDataFolder()}>
-              <IconFolder size={14} />
-              {t('set.openDataFolder')}
-            </button>
-          }
-        />
-        <div className="settings-group">
-          <SettingRow label={t('set.retentionDays')} wide>
-            <input
-              type="number"
-              className="input"
-              min={1}
-              max={3650}
-              value={settings.retention.days}
-              onChange={(event) => void save({ retention: { days: Number(event.target.value) } })}
-            />
-          </SettingRow>
-          <SettingRow label={t('set.maxAlerts')} wide>
-            <input
-              type="number"
-              className="input"
-              min={100}
-              max={100000}
-              step={100}
-              value={settings.retention.maxAlerts}
-              onChange={(event) => void save({ retention: { maxAlerts: Number(event.target.value) } })}
-            />
-          </SettingRow>
-          <SettingRow label={t('set.purge')} description={t('set.purgeDesc')}>
-            <input
-              type="number"
-              className="input"
-              style={{ width: 80 }}
-              min={1}
-              max={3650}
-              value={purgeDays}
-              onChange={(event) => setPurgeDays(Number(event.target.value))}
-            />
-            <button
-              className="btn sm"
-              onClick={() =>
-                void window.netwatch.purgeData(purgeDays).then((removed) => {
-                  toast.success(t('set.purgeDone'), `${removed}`)
-                  void loadStats()
-                })
-              }
-            >
-              <IconRefresh size={14} />
-              {t('set.purgeNow')}
-            </button>
-          </SettingRow>
-          <SettingRow label={t('set.resetData')} description={t('set.resetDataDesc')}>
-            <button className="btn sm danger" onClick={() => setConfirm('resetData')}>
-              <IconTrash size={14} />
-              {t('set.resetData')}
-            </button>
-          </SettingRow>
-        </div>
-        {stats ? (
-          <div className="grid cols-4" style={{ marginTop: 14 }}>
-            <div>
-              <div className="tiny muted">{t('set.events')}</div>
-              <strong className="tabular">{stats.events}</strong>
-            </div>
-            <div>
-              <div className="tiny muted">{t('set.scans')}</div>
-              <strong className="tabular">{stats.scans}</strong>
-            </div>
-            <div>
-              <div className="tiny muted">{t('set.trafficRows')}</div>
-              <strong className="tabular">{stats.trafficRows}</strong>
-            </div>
-            <div>
-              <div className="tiny muted">{t('set.latencySamples')}</div>
-              <strong className="tabular">{stats.latencySamples}</strong>
-            </div>
-          </div>
-        ) : null}
-        <div className="row wrap" style={{ gap: 8, marginTop: 14 }}>
-          <button
-            className="btn sm"
-            onClick={() =>
-              runDbAction(async () => {
-                const report = await window.netwatch.checkDatabase()
-                if (report.ok) toast.success(`${t('set.dbOk')} · ${report.pageCount} pages`)
-                else toast.error(`${t('set.dbProblem')} : ${report.messages.join('; ')}`)
-              })
-            }
-          >
-            <IconDatabase size={14} />
-            {t('set.checkDb')}
-          </button>
-          <button
-            className="btn sm"
-            onClick={() =>
-              runDbAction(async () => {
-                const result = await window.netwatch.backupDatabase()
-                if (!result.canceled) toast.success(`${t('set.dbBackupDone')} · ${result.filePath}`)
-              })
-            }
-          >
-            <IconFile size={14} />
-            {t('set.backupDb')}
-          </button>
-          <button
-            className="btn sm danger"
-            onClick={() => {
-              if (!window.confirm(t('set.dbRestoreConfirm'))) return
-              runDbAction(async () => {
-                const result = await window.netwatch.restoreDatabase()
-                if (result.restored) toast.success(result.message)
-              })
-            }}
-          >
-            <IconAlert size={14} />
-            {t('set.restoreDb')}
-          </button>
-          <span className="tiny muted" style={{ alignSelf: 'center' }}>SQLite · WAL · local</span>
-        </div>
-      </Card>
-
-      <Card>
-        <CardHead title={t('set.profiles')} subtitle={t('set.activeProfile')} />
-        <div className="list">
-          {profiles.map((profile: MonitoringProfile) => (
-            <div key={profile.id} className="list-row">
-              <span className="avatar sm">
-                <IconLock size={14} />
-              </span>
-              <div className="grow">
-                <div className="title">{profile.name}</div>
-                <div className="sub">{profile.description || '—'}</div>
-              </div>
-              {profile.builtin ? <Badge tone="neutral">builtin</Badge> : null}
-              <button
-                className="btn sm"
-                onClick={() =>
-                  void applyProfile(profile.id).then(() => {
-                    toast.success(t('set.profileApplied'), profile.name)
-                  })
-                }
-              >
-                {t('set.applyProfile')}
-              </button>
-              {!profile.builtin ? (
-                <button
-                  className="btn icon sm ghost"
-                  onClick={() =>
-                    void deleteProfile(profile.id).then(() => toast.success(t('set.profileDeleted')))
-                  }
-                >
-                  <IconTrash size={13} />
-                </button>
-              ) : null}
-            </div>
-          ))}
-        </div>
-        <div className="divider" style={{ margin: '12px 0' }} />
-        <div className="row wrap" style={{ gap: 8 }}>
-          <input
-            className="input"
-            style={{ maxWidth: 220 }}
-            placeholder={t('set.profileName')}
-            value={profileName}
-            onChange={(event) => setProfileName(event.target.value)}
-          />
-          <input
-            className="input"
-            style={{ maxWidth: 300 }}
-            placeholder={t('set.profileDesc')}
-            value={profileDesc}
-            onChange={(event) => setProfileDesc(event.target.value)}
-          />
-          <button
-            className="btn"
-            disabled={!profileName.trim()}
-            onClick={() =>
-              void saveProfile({
-                name: profileName.trim(),
-                description: profileDesc.trim(),
-                overrides: {
-                  monitoring: { ...settings.monitoring },
-                  scanning: { ...settings.scanning },
-                  alerts: { ...settings.alerts }
-                }
-              }).then(() => {
-                setProfileName('')
-                setProfileDesc('')
-                toast.success(t('set.profileSaved'))
-              })
-            }
-          >
-            <IconPlus size={14} />
-            {t('set.saveProfile')}
-          </button>
-        </div>
-      </Card>
-
-      <div className="grid cols-2">
-        <Card>
-          <CardHead title={t('set.section.about')} subtitle={t('set.aboutText')} />
-          <dl className="kv">
-            <dt>{t('set.version')}</dt>
-            <dd>{info?.version ?? '—'}</dd>
-            <dt>{t('set.electron')}</dt>
-            <dd className="mono">{info?.electronVersion ?? '—'}</dd>
-            <dt>{t('set.node')}</dt>
-            <dd className="mono">{info?.nodeVersion ?? '—'}</dd>
-            <dt>{t('set.platform')}</dt>
-            <dd className="mono">{info ? `${info.platform} ${info.arch}` : '—'}</dd>
-            <dt>{t('set.ouiEntries')}</dt>
-            <dd className="tabular">{info?.ouiEntries ?? 0}</dd>
-            <dt>{t('set.database')}</dt>
-            <dd className="mono tiny">{info?.databasePath ?? '—'}</dd>
-          </dl>
-          <div className="row wrap" style={{ gap: 8, marginTop: 12 }}>
-            <button className="btn sm" onClick={() => void window.netwatch.openLogs()}>
-              <IconFile size={14} />
-              {t('set.openLogs')}
-            </button>
-            <button className="btn sm" onClick={() => void window.netwatch.openDataFolder()}>
-              <IconFolder size={14} />
-              {t('set.openDataFolder')}
-            </button>
-            <button className="btn sm danger" onClick={() => setConfirm('reset')}>
-              <IconAlert size={14} />
-              {t('set.resetSettings')}
-            </button>
-          </div>
-        </Card>
-
-        <Card>
-          <CardHead title={t('set.stats')} subtitle={stats?.databasePath} />
-          <dl className="kv">
-            <dt>{t('devices.title')}</dt>
-            <dd>{stats ? `${stats.devices} (${stats.onlineDevices} ${t('common.online').toLowerCase()})` : '—'}</dd>
-            <dt>{t('alerts.title')}</dt>
-            <dd>{stats?.alerts ?? 0}</dd>
-            <dt>{t('set.events')}</dt>
-            <dd>{stats?.events ?? 0}</dd>
-            <dt>{t('set.scans')}</dt>
-            <dd>{stats?.scans ?? 0}</dd>
-            <dt>{t('set.trafficRows')}</dt>
-            <dd>{stats?.trafficRows ?? 0}</dd>
-            <dt>{t('set.oldestEvent')}</dt>
-            <dd>{stats?.oldestEventAt ? new Date(stats.oldestEventAt).toLocaleString() : '—'}</dd>
-          </dl>
-        </Card>
-      </div>
-
-      {confirm ? (
-        <Modal
-          title={confirm === 'reset' ? t('set.resetSettings') : t('set.resetData')}
-          onClose={() => setConfirm(null)}
-          footer={
             <>
-              <button className="btn" onClick={() => setConfirm(null)}>
-                {t('common.cancel')}
+              <button className="btn icon sm ghost" onClick={() => void reloadStats()} title={t('common.refresh')}>
+                <IconRefresh size={14} />
               </button>
-              <button
-                className="btn danger"
-                onClick={() => {
-                  if (confirm === 'reset') {
-                    void reset().then(() => {
-                      setConfirm(null)
-                      toast.success(t('set.settingsReset'))
-                    })
-                  } else {
-                    void window.netwatch.resetData().then(() => {
-                      setConfirm(null)
-                      toast.success(t('set.dataReset'))
-                      void loadStats()
-                    })
-                  }
-                }}
-              >
-                {t('common.confirm')}
+              <button className="btn icon sm ghost" onClick={() => void window.internetdna.openLogs()} title={t('settings.openLogs')}>
+                <IconFolder size={14} />
               </button>
             </>
           }
+        />
+        {statsLoading || !stats ? (
+          <Skeleton height={80} />
+        ) : (
+          <>
+            <div className="info-row">
+              <span className="info-label">{t('settings.databasePath')}</span>
+              <span className="info-value row gap-sm center">
+                <span className="mono tiny break">{stats.databasePath}</span>
+                <CopyButton value={stats.databasePath} label={t('common.copy')} />
+              </span>
+            </div>
+            <div className="data-grid">
+              <div><span className="tiny muted">{t('dashboard.totalDomains')}</span><strong>{stats.domains}</strong></div>
+              <div><span className="tiny muted">{t('dashboard.totalScans')}</span><strong>{stats.scans}</strong></div>
+              <div><span className="tiny muted">{t('dashboard.totalTechnologies')}</span><strong>{stats.technologies}</strong></div>
+              <div><span className="tiny muted">{t('dashboard.totalCertificates')}</span><strong>{stats.certificates}</strong></div>
+              <div><span className="tiny muted">{t('dashboard.totalFindings')}</span><strong>{stats.findings}</strong></div>
+              <div><span className="tiny muted">{t('settings.databaseSize')}</span><strong>{formatBytes(stats.databaseSizeBytes)}</strong></div>
+            </div>
+            {stats.oldestScanAt ? (
+              <p className="tiny muted">{t('common.date')} : {formatDateTime(stats.oldestScanAt)}</p>
+            ) : null}
+          </>
+        )}
+
+        <div className="row gap-sm wrap" style={{ marginTop: 14 }}>
+          <button className="btn sm" onClick={() => void check()} disabled={checking}>
+            <IconShield size={14} /> {checking ? t('common.loading') : t('settings.checkIntegrity')}
+          </button>
+          <button className="btn sm" onClick={() => void backup()}>
+            <IconDatabase size={14} /> {t('settings.backup')}
+          </button>
+          <button className="btn sm" onClick={() => void restore()}>
+            <IconRefresh size={14} /> {t('settings.restore')}
+          </button>
+          <button className="btn sm" onClick={() => void window.internetdna.openDataFolder()}>
+            <IconFolder size={14} /> {t('settings.openData')}
+          </button>
+          <div className="spacer" />
+          <button className="btn sm danger" onClick={() => setResetOpen(true)}>
+            {t('settings.resetData')}
+          </button>
+        </div>
+
+        {integrity ? (
+          <div className={`alert ${integrity.ok ? 'ok' : 'danger'}`} style={{ marginTop: 12 }}>
+            <IconShield size={16} />
+            <div>
+              <strong>{integrity.ok ? t('settings.integrityOk') : t('settings.integrityError', { message: integrity.messages.join('; ') })}</strong>
+              <p className="tiny muted">
+                {formatBytes(integrity.sizeBytes)} · {integrity.pageCount} pages · schéma v{integrity.schemaVersion}
+              </p>
+            </div>
+          </div>
+        ) : null}
+
+        <Note>{t('about.dataText')}</Note>
+      </Card>
+
+      <div className="row gap-sm">
+        <button className="btn ghost sm" onClick={() => void reset().then(() => toast.push('success', t('settings.saved')))}>
+          {t('common.reset')}
+        </button>
+        <Badge tone="neutral">InternetDNA v1.0</Badge>
+      </div>
+
+      {resetOpen ? (
+        <Modal
+          title={t('settings.resetData')}
+          onClose={() => setResetOpen(false)}
+          footer={
+            <>
+              <button className="btn ghost" onClick={() => setResetOpen(false)}>{t('common.cancel')}</button>
+              <button className="btn danger" onClick={() => void wipe()}>{t('common.confirm')}</button>
+            </>
+          }
         >
-          <p>{confirm === 'reset' ? t('set.confirmReset') : t('set.confirmResetData')}</p>
+          <p>{t('settings.resetWarning')}</p>
         </Modal>
       ) : null}
     </div>

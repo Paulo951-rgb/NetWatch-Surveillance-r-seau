@@ -1,85 +1,106 @@
-# Notes pour les agents (NetWatch)
+# Notes pour les agents — InternetDNA
+
+Application Electron + React + TypeScript d’analyse OSINT **passive** de sites publics.
+Le dépôt s’appelle encore `NetWatch-Surveillance-r-seau` (nom historique) ; le produit et le paquet
+s’appellent **InternetDNA**.
 
 ## Commandes
 
 ```bash
+npm ci                 # dépendances
 npm run dev            # electron-vite dev (rechargement à chaud)
-npm run build          # compilation main + preload + renderer dans out/
-npm run typecheck      # tsc strict sur tsconfig.node.json et tsconfig.web.json
-npm test               # Vitest (123 tests : unitaires + intégration système réelle)
-npm run icons          # régénère build/icon.png|ico et build/tray.png (sans dépendance externe)
-npm run oui            # reconstruit resources/oui.json depuis les registres IEEE
-npm run dist:win       # installateur NSIS + portable (electron-builder)
+npm run build          # compile main + preload + renderer dans out/
+npm run typecheck      # tsc strict (node puis web)
+npm test               # Vitest : 161 tests, aucun réseau réel
+npm run icons          # régénère build/icon.* et resources/{icon,tray}.png
+npm run dist:win       # NSIS + portable x64 (electron-builder)
+npm run dist:win:portable
 npm run dist:linux     # AppImage
 ```
 
 ## Règles du projet
 
-* **Aucune donnée simulée.** Les services renvoient `null`/vide quand la mesure est impossible ; l'interface
-  affiche un état vide explicite. Ne jamais introduire de valeur de démonstration dans le code de production.
-* **Aucune commande shell.** Les appels système passent par `execFile` (`src/main/services/platform/exec.ts`)
-  avec des arguments séparés ; valider toute entrée avant exécution (`isSafeHost`, `clampInt`).
-* **IPC validé.** Chaque handler de `src/main/ipc.ts` revalide ses entrées et renvoie des erreurs courtes.
-  Ajouter un canal = mettre à jour `src/shared/ipc.ts` + `src/preload/index.ts` + `src/renderer/src/types`
-  (déclaration `window.netwatch`).
-* **i18n typée.** Toute nouvelle clé doit être ajoutée dans `fr.ts` **et** `en.ts` (les types imposent la parité).
-* **Thèmes.** Utiliser les variables CSS de `styles/tokens.css` (`--surface`, `--text`, `--accent`…) ; ne jamais
-  coder une couleur en dur dans un composant.
+* **Aucune donnée simulée dans l’application.** Une source indisponible renvoie `null`/vide et l’UI
+  affiche un état explicite. Les valeurs de démonstration sont interdites hors tests.
+* **Aucune commande shell.** Les accès réseau passent par `HttpClient` (`services/net/http.ts`) et des
+  arguments validés. Toute entrée est normalisée (`normalizeTarget`, `assessIp`).
+* **Jamais de cible privée.** Refus des IP privées/loopback/link-local/réservées, TLD spéciaux,
+  schémas non HTTP, identifiants dans l’URL et ports hors 80/443/8080/8443.
+* **IPC validé.** Ajouter un canal = `src/shared/ipc.ts` + `src/preload/index.ts` + handler
+  `src/main/ipc.ts` + type `window.internetdna` dans `src/renderer/src/global.d.ts`.
+* **i18n typée.** Toute clé doit exister dans `fr.ts` **et** `en.ts` (`en` est typé sur `fr`).
+* **Thèmes.** Utiliser les variables de `styles/tokens.css` ; ne pas coder de couleur en dur dans un
+  composant (les palettes de graphiques sont centralisées et documentées).
+* **Connecteurs isolés.** Une source qui échoue ajoute un `SourceReport` `error` et l’analyse devient
+  `partial`. Ne jamais interrompre tout le pipeline pour une source secondaire.
 
-## Points d'architecture utiles
+## Architecture utile
 
-* `src/main/context.ts` assemble base SQLite, dépôts, services, moteur d'alertes et planificateur.
-* `src/main/scheduler.ts` : tâches périodiques verrouillées (trafic, latence, connexions, scan auto, purge).
-* `src/main/services/platform/*` : adaptateurs Windows/Linux/macOS ; parseurs purs dans `parsers/`.
-  Sur Linux, `getConnections` retombe sur `/proc/net/*` et `ping` sur une mesure TCP si le binaire est absent.
-* `resources/oui.json` : base fabricants (40 562 préfixes). En production elle est lue depuis
-  `process.resourcesPath` (`resolveResourceDir()` dans `src/main/index.ts`).
-* `better-sqlite3` 13 est en N-API : les binaires de toutes les plateformes sont dans le paquet npm, donc
-  `npmRebuild: false` dans `electron-builder.yml` et le packaging croisé fonctionne.
+* `src/main/context.ts` assemble base SQLite, dépôts, services, analyseur et planificateur.
+* `src/main/analysis/analyzer.ts` orchestre DNS → RDAP/ASN/TLS/HTTP/CT → corrélation → graphe → diff →
+  constats → score → persistance. Chaque tâche asynchrone a son `catch`.
+* `src/main/services/net/*` : `http` (client défensif), `dns` (DoH + parseurs), `rdap`, `asn`, `ct`,
+  `tls`, `ratelimit`, `cache`, `result`.
+* `src/shared/graph-layout.ts` : disposition radiale déterministe, déphasage par anneau, mise à l’échelle.
+* `src/main/export/report-html.ts` : rapport HTML autonome (CSS inline, CSP, SVG statique) imprimé en PDF.
+* Base : `~/.config/InternetDNA/internetdna.db` sur Linux ; migrations via `PRAGMA user_version`.
+
+## Pièges connus (vérifiés)
+
+* **DNS personnalisé Node 22+** : `lookup` peut être appelé avec `{ all: true }`. Le callback doit alors
+  renvoyer un tableau `{ address, family }[]` ; sinon on obtient `Invalid IP address: undefined`.
+* **`X509Certificate.checkHost`** renvoie le nom correspondant en cas de succès, `undefined` en cas
+  d’échec. Tester `!hostnameMatch`, jamais la vérité de la valeur.
+* **SOA vs NS** : normaliser les noms (minuscules, point final retiré) avant comparaison.
+* **SPF/DMARC** ne sont évalués que si des MX publics existent ; ne pas produire de constat sur un
+  domaine sans messagerie.
+* **CAA** ne doit pas produire de faux constat quand la zone DNS n’a pas répondu (`dns.length === 0`).
+* **Pas de score sans données** : un critère non évaluable vaut `null`, jamais `false` ; une analyse sans
+  source ne doit pas afficher un score inventé.
+* **Analyse concurrente** : `AnalyzerService` est verrouillé (`code: busy`). Les tests doivent libérer
+  explicitement un connecteur retardé.
+* **Environnement sans `DISPLAY`** : Electron nécessite `xvfb-run -a`.
+* **Tests hors ligne** : ne jamais ajouter d’appel réseau dans la suite `npm test`. Pour une vérification
+  réelle, créer un test temporaire puis le supprimer, ou utiliser l’UI.
 
 ## Vérification visuelle (sans écran)
 
 ```bash
+sudo apt-get install -y xvfb   # si absent
 npm run build
-NETWATCH_CAPTURE=/tmp/ui.png NETWATCH_CAPTURE_ROUTES="/dashboard,/traffic" \
-NETWATCH_CAPTURE_DELAY=7000 xvfb-run -a npx electron . --no-sandbox
+INTERNETDNA_CAPTURE=/tmp/ui.png \
+INTERNETDNA_CAPTURE_ROUTES="/dashboard,/new,/history,/map" \
+INTERNETDNA_CAPTURE_DELAY=2500 \
+INTERNETDNA_CAPTURE_WIDTH=1440 INTERNETDNA_CAPTURE_HEIGHT=950 \
+xvfb-run -a npx electron . --no-sandbox
 ```
 
-Options utiles : `NETWATCH_CAPTURE_WIDTH`/`_HEIGHT` (taille de la fenêtre), `NETWATCH_CAPTURE_SCROLL`
-(défilement en pixels du conteneur `.content` avant la capture).
+Options : `_ROUTE` (une page), `_ROUTES` (plusieurs, suffixes ajoutés), `_SCROLL` (pixels).
+La capture est un crochet de développement : l’application capture puis quitte.
 
-`NETWATCH_CAPTURE*` est un crochet de développement : l'application capture les pages puis quitte.
-Pour vérifier un binaire empaqueté, remplacer la dernière commande par
-`xvfb-run -a ./release/linux-unpacked/netwatch --no-sandbox` (valide aussi la validation d'origine IPC
-sur les URL `file://`).
+Pour vérifier un binaire empaqueté : `xvfb-run -a ./release/linux-unpacked/internetdna --no-sandbox`
+(ou le portable Windows sous wine).
 
-## Pièges connus
-
-* Un environnement sans `DISPLAY` ne peut pas créer de zone de notification (le code l'ignore proprement).
-* Les hôtes qui filtrent l'ICMP ne sont détectés que par ARP ou par test de ports.
-* `guessScanRange` renvoie `null` pour un masque /31 ou /32 : le scan automatique est alors ignoré, et
-  l'utilisateur doit saisir une plage.
-* Les analyseurs doivent découper les lignes avec `split(/\r?\n/)` : une sortie Windows (ou un checkout
-  `core.autocrlf=true`) se termine par `\r`, ce qui casse toute expression `(.+)$`. Les fixtures de
-  `tests/fixtures/` sont déclarées `-text` dans `.gitattributes` pour rester identiques octet pour octet.
-* Windows refuse `rename`/`unlink` sur un fichier encore ouvert : tout handle SQLite doit être fermé avant
-  de mettre une base corrompue de côté (voir `connect()` dans `src/main/data/database.ts`).
-
-## Packaging Windows depuis Linux (vérifié)
+## Packaging Windows depuis Linux
 
 `npm run dist:win` sous Linux exige **wine64 + wine32:i386 + Xvfb** :
 
 ```bash
 sudo dpkg --add-architecture i386 && sudo apt-get update
 sudo apt-get install -y wine64 wine32:i386 xvfb
+rm -rf ~/.wine && xvfb-run -a wineboot -i
 xvfb-run -a npm run dist:win
 ```
 
-Raisons (diagnostics rencontrés, dans l'ordre) : `spawn wine ENOENT` (wine absent) →
-`nodrv_CreateWindow` (pas de serveur X) → `failed to load C:\windows\syswow64\ntdll.dll c0000135`
-(stub 32 bits du désinstalleur NSIS sans support WoW64). Un préfixe créé sans affichage reste cassé :
-`rm -rf ~/.wine && xvfb-run -a wineboot -i`.
+Diagnostics rencontrés : `spawn wine ENOENT` → wine absent ; `nodrv_CreateWindow` → pas de X ;
+`failed to load C:\windows\syswow64\ntdll.dll c0000135` → préfixe 32 bits cassé (recréer avec Xvfb).
 
-Contrôle de l'installateur produit : `7za l release/NetWatch-*-setup.exe` doit lister
-`$PLUGINSDIR/app-64.7z` et `$R0/Uninstall NetWatch.exe`.
+Contrôle : `7za l release/InternetDNA-*-setup.exe` doit lister `$PLUGINSDIR/app-64.7z` et
+`$R0/Uninstall InternetDNA.exe`.
 
+## Documentation
+
+* `README.md` — présentation, sources, sécurité, packaging.
+* `SECURITY.md` — modèle de menace et signalement.
+* `docs/ARCHITECTURE.md` — pipeline, schéma, contrat IPC.
+* `docs/GUIDE.md` — guide utilisateur FR.

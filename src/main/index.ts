@@ -22,31 +22,21 @@ let tray: Tray | null = null
 let context: AppContext | null = null
 let scheduler: Scheduler | null = null
 let quitting = false
-let startHidden = process.argv.includes('--hidden')
+const startHidden = process.argv.includes('--hidden')
 
-const APP_ID = 'com.netwatch.app'
+const APP_ID = 'com.internetdna.app'
 
-app.setName('NetWatch')
-
-/** Cherche le dossier des ressources embarquées (base OUI, icônes). */
-function resolveResourceDir(): string {
-  const candidates = app.isPackaged
-    ? [process.resourcesPath, join(app.getAppPath(), 'resources'), join(process.cwd(), 'resources')]
-    : [
-        join(app.getAppPath(), 'resources'),
-        join(process.cwd(), 'resources'),
-        join(__dirname, '..', '..', 'resources')
-      ]
-  for (const dir of candidates) {
-    if (existsSync(join(dir, 'oui.json'))) return dir
-  }
-  return candidates[0]
-}
+app.setName('InternetDNA')
 
 function resourcePath(file: string): string {
-  const candidate = join(resolveResourceDir(), file)
-  if (existsSync(candidate)) return candidate
-  return join(app.getAppPath(), 'resources', file)
+  const candidates = app.isPackaged
+    ? [process.resourcesPath, join(app.getAppPath(), 'resources')]
+    : [join(app.getAppPath(), 'resources'), join(process.cwd(), 'resources'), join(__dirname, '..', '..', 'resources')]
+  for (const dir of candidates) {
+    const candidate = join(dir, file)
+    if (existsSync(candidate)) return candidate
+  }
+  return join(candidates[0], file)
 }
 
 function emit(channel: string, payload: unknown): void {
@@ -58,12 +48,7 @@ function emit(channel: string, payload: unknown): void {
 function notify(title: string, body: string): void {
   try {
     if (!Notification.isSupported()) return
-    new Notification({
-      title,
-      body,
-      icon: resourcePath('icon.png'),
-      silent: false
-    }).show()
+    new Notification({ title, body, icon: resourcePath('icon.png'), silent: false }).show()
   } catch {
     // les notifications système sont optionnelles
   }
@@ -71,15 +56,15 @@ function notify(title: string, body: string): void {
 
 function createWindow(): BrowserWindow {
   const window = new BrowserWindow({
-    width: 1440,
-    height: 900,
-    minWidth: 960,
-    minHeight: 600,
+    width: 1480,
+    height: 940,
+    minWidth: 1040,
+    minHeight: 660,
     show: false,
     frame: false,
-    backgroundColor: '#060a11',
+    backgroundColor: '#070c11',
     icon: resourcePath('icon.png'),
-    title: 'NetWatch',
+    title: 'InternetDNA',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: true,
@@ -91,10 +76,8 @@ function createWindow(): BrowserWindow {
   })
 
   window.on('ready-to-show', () => {
-    const settings = context?.settings.get()
-    if (startHidden && settings?.startup.startMinimized) return
+    if (startHidden) return
     window.show()
-    if (settings?.startup.startMinimized && !startHidden) window.minimize()
   })
 
   window.on('maximize', () => window.webContents.send(LIVE_CHANNELS.windowMaximized, true))
@@ -114,8 +97,7 @@ function createWindow(): BrowserWindow {
   })
 
   window.webContents.on('will-navigate', (event, url) => {
-    const current = window.webContents.getURL()
-    if (url !== current) event.preventDefault()
+    if (url !== window.webContents.getURL()) event.preventDefault()
   })
 
   window.webContents.on('render-process-gone', (_event, details) => {
@@ -123,11 +105,8 @@ function createWindow(): BrowserWindow {
   })
 
   const rendererUrl = process.env['ELECTRON_RENDERER_URL']
-  if (rendererUrl) {
-    void window.loadURL(rendererUrl)
-  } else {
-    void window.loadFile(join(__dirname, '../renderer/index.html'))
-  }
+  if (rendererUrl) void window.loadURL(rendererUrl)
+  else void window.loadFile(join(__dirname, '../renderer/index.html'))
 
   window.on('closed', () => {
     if (mainWindow === window) mainWindow = null
@@ -137,27 +116,27 @@ function createWindow(): BrowserWindow {
 }
 
 /**
- * Capture automatisée de l'interface (documentation et tests visuels) :
- * NETWATCH_CAPTURE=/chemin.png NETWATCH_CAPTURE_ROUTE=/traffic npm start
+ * Capture automatisée de l'interface (documentation, contrôles visuels) :
+ * INTERNETDNA_CAPTURE=/chemin.png INTERNETDNA_CAPTURE_ROUTES="/dashboard" npm start
  */
 function setupCapture(window: BrowserWindow): void {
-  const target = process.env.NETWATCH_CAPTURE
-  const multi = process.env.NETWATCH_CAPTURE_ROUTES
+  const target = process.env.INTERNETDNA_CAPTURE
   if (!target) return
+  const multi = process.env.INTERNETDNA_CAPTURE_ROUTES
   const routes = multi
     ? multi.split(',').map((entry) => entry.trim()).filter(Boolean)
-    : [process.env.NETWATCH_CAPTURE_ROUTE ?? '']
-  const delay = Number(process.env.NETWATCH_CAPTURE_DELAY ?? 4500)
-  const width = Number(process.env.NETWATCH_CAPTURE_WIDTH ?? 0)
-  const height = Number(process.env.NETWATCH_CAPTURE_HEIGHT ?? 0)
-  const scroll = Number(process.env.NETWATCH_CAPTURE_SCROLL ?? 0)
+    : [process.env.INTERNETDNA_CAPTURE_ROUTE ?? '']
+  const delay = Number(process.env.INTERNETDNA_CAPTURE_DELAY ?? 5000)
+  const width = Number(process.env.INTERNETDNA_CAPTURE_WIDTH ?? 0)
+  const height = Number(process.env.INTERNETDNA_CAPTURE_HEIGHT ?? 0)
+  const scroll = Number(process.env.INTERNETDNA_CAPTURE_SCROLL ?? 0)
   if (width > 0 && height > 0) window.setContentSize(width, height)
   setTimeout(() => {
     void (async () => {
       try {
         for (const route of routes) {
           if (route) window.webContents.send(LIVE_CHANNELS.navigate, route)
-          await new Promise((resolve) => setTimeout(resolve, route ? 1400 : 0))
+          await new Promise((resolve) => setTimeout(resolve, route ? 1600 : 0))
           if (scroll > 0) {
             await window.webContents.executeJavaScript(
               `document.querySelector('.content')?.scrollTo({ top: ${scroll}, behavior: 'instant' })`
@@ -191,108 +170,72 @@ function showWindow(): void {
 }
 
 function buildTray(): void {
-  // Une session sans affichage (service, conteneur, rendu hors écran) n'a pas de zone de notification.
   if (process.platform === 'linux' && !process.env.DISPLAY) return
   try {
-    const iconPath = resourcePath('tray.png')
-    const image = nativeImage.createFromPath(iconPath)
+    const image = nativeImage.createFromPath(resourcePath('tray.png'))
     if (image.isEmpty()) return
     tray = new Tray(image.resize({ width: 20, height: 20 }))
-  const menu = Menu.buildFromTemplate([
-    { label: 'Ouvrir NetWatch', click: () => showWindow() },
-    {
-      label: 'Scanner le réseau maintenant',
-      click: () => {
-        showWindow()
-        mainWindow?.webContents.send(LIVE_CHANNELS.navigate, '/scanner')
-        void context?.scanner.scan({ trigger: 'manual' })
-      }
-    },
-    {
-      label: 'Diagnostic réseau',
-      click: () => {
-        showWindow()
-        mainWindow?.webContents.send(LIVE_CHANNELS.navigate, '/diagnostic')
-      }
-    },
-    { type: 'separator' },
-    {
-      label: 'Quitter',
-      click: () => {
-        quitting = true
-        app.quit()
-      }
-    }
-  ])
-    tray.setToolTip('NetWatch — surveillance du réseau')
-    tray.setContextMenu(menu)
+    tray.setToolTip('InternetDNA — analyse d’identité numérique')
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: 'Ouvrir InternetDNA', click: () => showWindow() },
+        {
+          label: 'Nouvelle analyse',
+          click: () => {
+            showWindow()
+            mainWindow?.webContents.send(LIVE_CHANNELS.navigate, '/new')
+          }
+        },
+        {
+          label: 'Surveillance',
+          click: () => {
+            showWindow()
+            mainWindow?.webContents.send(LIVE_CHANNELS.navigate, '/monitoring')
+          }
+        },
+        { type: 'separator' },
+        {
+          label: 'Quitter',
+          click: () => {
+            quitting = true
+            app.quit()
+          }
+        }
+      ])
+    )
     tray.on('click', () => showWindow())
-    tray.on('double-click', () => showWindow())
   } catch (error) {
     context?.logger.warn('Zone de notification indisponible', error)
     tray = null
   }
 }
 
-function applyStartupSettings(): void {
-  if (!context) return
-  const settings = context.settings.get()
-  if (app.isPackaged) {
-    try {
-      app.setLoginItemSettings({
-        openAtLogin: settings.startup.launchAtLogin,
-        args: settings.startup.startMinimized ? ['--hidden'] : []
-      })
-    } catch (error) {
-      context.logger.warn('Configuration du démarrage automatique impossible', error)
-    }
-  }
-}
-
 function bootstrap(): void {
   app.setAppUserModelId(APP_ID)
-
-  const dataDir = app.getPath('userData')
-  const paths = buildPaths(dataDir, resolveResourceDir())
-
+  const paths = buildPaths(app.getPath('userData'))
   context = createAppContext({ paths, emit, notify })
-  registerIpcHandlers(context, () => mainWindow)
-
-  scheduler = new Scheduler({ ctx: context, emit })
+  scheduler = new Scheduler({ ctx: context })
+  registerIpcHandlers(context, () => mainWindow, scheduler)
 
   mainWindow = createWindow()
   setupCapture(mainWindow)
   buildTray()
-  applyStartupSettings()
 
   if (context.settings.get().monitoring.enabled) scheduler.start()
 
   context.settings.onChange((settings) => {
-    applyStartupSettings()
-    if (settings.monitoring.enabled) {
-      if (scheduler?.isPaused()) scheduler.setPaused(false)
-      scheduler?.restart()
-    } else {
-      scheduler?.stop()
-    }
+    if (settings.monitoring.enabled) scheduler?.start()
+    else scheduler?.stop()
+    if (settings.startup.minimizeToTray && !tray) buildTray()
     if (!settings.startup.minimizeToTray && tray) {
       tray.destroy()
       tray = null
-    } else if (settings.startup.minimizeToTray && !tray) {
-      buildTray()
     }
   })
 
   powerMonitor.on('resume', () => {
-    context?.logger.info('Reprise après veille : relance des mesures')
-    context?.networkInfo.invalidate()
-    void scheduler?.checkConnectivity()
-    void scheduler?.refreshNetworkInfo()
-  })
-
-  powerMonitor.on('suspend', () => {
-    context?.logger.info('Mise en veille du système')
-    context?.trafficMonitor.flush()
+    context?.logger.info('Reprise après veille : vérification des surveillances')
+    void scheduler?.tick()
   })
 
   app.on('second-instance', () => showWindow())
@@ -309,12 +252,8 @@ const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
   app.quit()
 } else {
-  process.on('uncaughtException', (error) => {
-    context?.logger.error('Exception non gérée', error)
-  })
-  process.on('unhandledRejection', (reason) => {
-    context?.logger.error('Promesse rejetée non gérée', reason)
-  })
+  process.on('uncaughtException', (error) => context?.logger.error('Exception non gérée', error))
+  process.on('unhandledRejection', (reason) => context?.logger.error('Promesse rejetée non gérée', reason))
 
   app.whenReady().then(() => {
     try {

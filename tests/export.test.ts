@@ -1,158 +1,138 @@
-import { beforeEach, describe, expect, it } from 'vitest'
-import type { ConnectionSnapshot } from '@shared/types'
-import { openDatabase, type SqliteDatabase } from '../src/main/data/database'
-import { DeviceRepository } from '../src/main/data/repositories/devices'
-import { AlertRepository } from '../src/main/data/repositories/alerts'
-import { EventRepository } from '../src/main/data/repositories/events'
-import { TrafficRepository } from '../src/main/data/repositories/traffic'
-import { SettingsRepository } from '../src/main/data/repositories/settings'
-import { SettingsStore } from '../src/main/settings/store'
-import { csvEscape, ExportService, toCsv, toJson } from '../src/main/data/export'
-import type { DiagnosticsService } from '../src/main/services/diagnostics'
+import { describe, expect, it } from 'vitest'
+import type { Finding } from '@shared/types'
+import { buildCsv } from '../src/main/export/csv'
+import { buildComparisonHtml, buildReportHtml, escapeHtml } from '../src/main/export/report-html'
+import { buildGraph } from '../src/main/analysis/graph'
+import { makeCertificate, makeIdentity, makeInfra, makeScan, makeTarget, makeTechnology } from './factories'
 
-const NOW = 1_700_000_000_000
-let db: SqliteDatabase
-let devices: DeviceRepository
-let alerts: AlertRepository
-let events: EventRepository
-let traffic: TrafficRepository
-let settings: SettingsStore
-let exporter: ExportService
+const finding: Finding = {
+  ruleId: 'tls.certificate.expiring',
+  category: 'tls',
+  severity: 'medium',
+  title: 'Certificat proche de l’expiration',
+  description: 'Le certificat expire dans 10 jours.',
+  explanation: 'Un renouvellement doit être planifié.',
+  evidence: [{ source: 'tls', detail: 'expire le 2024-11-25' }],
+  recommendation: 'Renouveler le certificat avant expiration.',
+  limitations: 'Constat établi à partir d’une observation publique.',
+  confidence: 'high'
+}
 
-beforeEach(() => {
-  db = openDatabase(':memory:')
-  devices = new DeviceRepository(db)
-  alerts = new AlertRepository(db)
-  events = new EventRepository(db)
-  traffic = new TrafficRepository(db)
-  settings = new SettingsStore(new SettingsRepository(db))
-  devices.upsert({
-    key: 'mac:aa:bb:cc:dd:ee:ff',
-    ip: '192.168.1.20',
-    mac: 'aa:bb:cc:dd:ee:ff',
-    vendor: 'Acme; Inc',
-    hostname: 'pc-salon',
-    deviceType: 'computer',
-    status: 'online',
-    openPorts: [22, 445],
-    isLocalHost: false,
-    isGateway: false,
-    seenAt: NOW
+describe('export CSV', () => {
+  it('produit toutes les sections attendues', () => {
+    const csv = buildCsv(makeScan({ findings: [finding] }), true)
+    expect(csv).toContain('# InternetDNA — rapport d’analyse')
+    expect(csv).toContain('# Identité du domaine')
+    expect(csv).toContain('# Enregistrements DNS')
+    expect(csv).toContain('# Technologies')
+    expect(csv).toContain('# Certificats')
+    expect(csv).toContain('# Infrastructure')
+    expect(csv).toContain('# Services externes')
+    expect(csv).toContain('# Constats')
+    expect(csv).toContain('# Sources')
+    expect(csv).toContain('tls.certificate.expiring')
   })
-  alerts.insert({
-    type: 'new-device',
-    severity: 'warning',
-    title: 'Nouvel appareil',
-    message: 'Un appareil "inconnu" est apparu',
-    deviceId: 1,
-    createdAt: NOW,
-    rule: 'new-device:test'
+
+  it('échappe les séparateurs et les guillemets', () => {
+    const csv = buildCsv(
+      makeScan({ technologies: [makeTechnology({ name: 'Foo;Bar "quoted"' })] }),
+      false
+    )
+    expect(csv).toContain('"Foo;Bar ""quoted"""')
   })
-  events.insert({ category: 'scan', type: 'scan-complete', message: 'Scan terminé', createdAt: NOW })
-  traffic.upsertMinute({ bucket: Math.floor(NOW / 60_000), iface: 'eth0', rxBytes: 1024, txBytes: 512, rxRate: 100, txRate: 50 })
-  exporter = new ExportService({
-    devices,
-    alerts,
-    events,
-    traffic,
-    diagnostics: { getLastReport: () => null } as unknown as DiagnosticsService,
-    connections: async () =>
-      ({
-        timestamp: NOW,
-        connections: [
-          {
-            protocol: 'TCP',
-            localAddress: '192.168.1.20',
-            localPort: 50000,
-            remoteAddress: '1.1.1.1',
-            remotePort: 443,
-            state: 'ESTABLISHED',
-            direction: 'outbound',
-            pid: 42,
-            processName: 'firefox'
-          }
-        ],
-        counts: { total: 1, established: 1, listening: 0, tcp: 1, udp: 0 },
-        topProcesses: [{ name: 'firefox', connections: 1 }]
-      }) satisfies ConnectionSnapshot,
-    getSettings: () => settings.get(),
-    now: () => NOW
+
+  it('omet les preuves lorsque l’option est désactivée', () => {
+    const withEvidence = buildCsv(makeScan({ findings: [finding] }), true)
+    const without = buildCsv(makeScan({ findings: [finding] }), false)
+    expect(withEvidence).toContain('expire le 2024-11-25')
+    expect(without).not.toContain('expire le 2024-11-25')
+    expect(without).toContain('Renouveler le certificat')
   })
 })
 
-describe('échappement CSV', () => {
-  it('entoure les valeurs contenant le séparateur, des guillemets ou des retours', () => {
-    expect(csvEscape('simple')).toBe('simple')
-    expect(csvEscape('a;b')).toBe('"a;b"')
-    expect(csvEscape('a"b')).toBe('"a""b"')
-    expect(csvEscape('a\nb')).toBe('"a\nb"')
-    expect(csvEscape(null)).toBe('')
-    expect(csvEscape(undefined)).toBe('')
-    expect(csvEscape(12)).toBe('12')
+describe('rapport PDF (HTML)', () => {
+  it('contient la couverture et les douze sections', () => {
+    const html = buildReportHtml(makeScan({ findings: [finding] }), { includeEvidence: true, generatedAt: Date.now() })
+    expect(html.startsWith('<!doctype html>')).toBe(true)
+    expect(html).toContain('class="cover"')
+    expect(html).toContain('Internet<span class="accent">DNA</span>')
+    for (const title of [
+      'Identité du domaine',
+      'Résumé de l’analyse',
+      'Technologies',
+      'Infrastructure et hébergement',
+      'DNS',
+      'SSL / TLS',
+      'Services externes',
+      'Carte des relations',
+      'Anomalies et constats',
+      'Recommandations',
+      'Sources et dates de collecte'
+    ]) {
+      expect(html).toContain(title)
+    }
+    expect(html).toContain('tls.certificate.expiring')
+    expect(html).toContain('Renouveler le certificat')
   })
 
-  it('produit un en-tête et une ligne par enregistrement avec BOM', () => {
-    const csv = toCsv([{ a: 'x', b: 1 }], [
-      { key: 'a', label: 'Colonne A' },
-      { key: 'b', label: 'Colonne B' }
-    ])
-    expect(csv.startsWith('\uFEFF')).toBe(true)
-    expect(csv).toContain('Colonne A;Colonne B')
-    expect(csv).toContain('x;1')
-    expect(csv.endsWith('\r\n')).toBe(true)
-  })
-
-  it('sérialise le JSON avec un décompte', () => {
-    const json = JSON.parse(toJson([{ a: 1 }]))
-    expect(json.count).toBe(1)
-    expect(json.rows[0].a).toBe(1)
-    expect(typeof json.exportedAt).toBe('string')
-  })
-})
-
-describe('service d’export', () => {
-  it('exporte les appareils en CSV', async () => {
-    const result = await exporter.build({ dataset: 'devices', format: 'csv' })
-    expect(result.fileName.endsWith('.csv')).toBe(true)
-    expect(result.rows).toBe(1)
-    expect(result.content).toContain('Adresse IP')
-    expect(result.content).toContain('192.168.1.20')
-    expect(result.content).toContain('"Acme; Inc"')
-  })
-
-  it('exporte les alertes en JSON', async () => {
-    const result = await exporter.build({ dataset: 'alerts', format: 'json' })
-    const parsed = JSON.parse(result.content)
-    expect(parsed.count).toBe(1)
-    expect(parsed.rows[0].type).toBe('Nouvel appareil')
-    expect(parsed.rows[0].severity).toBe('Avertissement')
-  })
-
-  it('exporte les connexions actives', async () => {
-    const result = await exporter.build({ dataset: 'connections', format: 'csv' })
-    expect(result.content).toContain('firefox')
-    expect(result.content).toContain('1.1.1.1:443')
-  })
-
-  it('exporte le trafic sur une plage', async () => {
-    const result = await exporter.build({
-      dataset: 'traffic',
-      format: 'csv',
-      from: NOW - 60_000,
-      to: NOW + 60_000
+  it('produit un rapport comparatif daté et échappé', () => {
+    const changes = {
+      previousScanId: 1,
+      previousAt: 1_700_000_000_000,
+      currentAt: 1_700_086_400_000,
+      totals: { added: 1, removed: 0, changed: 1 },
+      entries: [
+        { section: 'ip' as const, key: 'ipv4', label: 'Adresse IPv4', before: '192.0.2.1', after: '198.51.100.7', kind: 'changed' as const },
+        { section: 'technology' as const, key: 'x', label: '<script>alert(1)</script>', before: null, after: 'nginx', kind: 'added' as const }
+      ]
+    }
+    const html = buildComparisonHtml(makeScan({ id: 2 }), makeScan({ id: 1 }), changes, {
+      generatedAt: 1_700_100_000_000
     })
-    expect(result.rows).toBe(1)
-    expect(result.content).toContain('eth0')
+    expect(html).toContain('Rapport comparatif')
+    expect(html).toContain('Adresses IP')
+    expect(html).toContain('192.0.2.1')
+    expect(html).toContain('198.51.100.7')
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
+    expect(html).not.toContain('<script>alert(1)</script>')
   })
 
-  it('respecte le format par défaut des paramètres', async () => {
-    settings.update({ export: { defaultFormat: 'json' } })
-    const result = await exporter.build({ dataset: 'devices' })
-    expect(result.fileName.endsWith('.json')).toBe(true)
+  it('intègre la carte des relations en SVG', () => {
+    const graph = buildGraph({
+      target: makeTarget(),
+      identity: makeIdentity(),
+      technologies: [makeTechnology()],
+      services: [],
+      certificates: [makeCertificate()],
+      infrastructure: [makeInfra()]
+    }).graph
+    const html = buildReportHtml(makeScan({ graph }), { includeEvidence: false, generatedAt: Date.now() })
+    expect(html).toContain('<svg xmlns="http://www.w3.org/2000/svg"')
+    expect(html).toContain('domaine')
   })
 
-  it('renvoie un export vide pour un jeu de données inconnu', async () => {
-    const result = await exporter.build({ dataset: 'inconnu' as never })
-    expect(result.rows).toBe(0)
+  it('échappe le contenu non fiable', () => {
+    expect(escapeHtml('<script>alert("x")</script>')).toBe('&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;')
+    const html = buildReportHtml(makeScan({ domain: 'evil.example', http: null }), {
+      includeEvidence: false,
+      generatedAt: Date.now()
+    })
+    expect(html).not.toContain('<script>alert')
+    expect(html).toContain('<meta http-equiv="Content-Security-Policy"')
+  })
+
+  it('n’inclut pas les preuves si elles ne sont pas demandées', () => {
+    const html = buildReportHtml(makeScan({ findings: [finding] }), { includeEvidence: false, generatedAt: Date.now() })
+    expect(html).not.toContain('expire le 2024-11-25')
+  })
+
+  it('gère une analyse sans graphique ni constat', () => {
+    const html = buildReportHtml(makeScan({ findings: [], graph: { nodes: [], edges: [] } }), {
+      includeEvidence: true,
+      generatedAt: Date.now()
+    })
+    expect(html).toContain('Aucune relation vérifiée à représenter.')
+    expect(html).toContain('Aucun constat n’a été établi')
+    expect(html).toContain('Aucune recommandation')
   })
 })

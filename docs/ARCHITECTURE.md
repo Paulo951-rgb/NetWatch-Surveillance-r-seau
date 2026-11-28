@@ -1,148 +1,216 @@
-# Architecture de NetWatch
+# Architecture — InternetDNA
 
-Document technique : découpage des modules, schéma de la base et contrat IPC.
+## 1. Principes
 
-## 1. Vue d'ensemble
+1. **Aucune donnée inventée.** Une source indisponible produit un état vide/erreur, jamais une valeur de remplacement.
+2. **Séparation des responsabilités.** Renderer sans Node, main sans HTML, connecteurs indépendants, parseurs purs.
+3. **Traçabilité.** Chaque observation porte sa source, sa date et sa confiance.
+4. **Défense avant fonctionnalité.** Validation stricte, limites de taille/débit, pas d’accès privé.
+5. **Tests hors ligne.** Aucun test automatisé ne dépend d’un service Internet.
+
+## 2. Processus et isolation
 
 ```
-┌────────────────────────────────────────────────────────────────┐
-│ Renderer (React 19 + TypeScript)                               │
-│  pages/ · components/ · hooks/ · i18n/ · styles/               │
-└───────────────────────────┬────────────────────────────────────┘
-                            │ window.netwatch (API typée, contextBridge)
-┌───────────────────────────▼────────────────────────────────────┐
-│ Preload (contextIsolation, sandbox)                            │
-└───────────────────────────┬────────────────────────────────────┘
-                            │ ipcRenderer.invoke / on
-┌───────────────────────────▼────────────────────────────────────┐
-│ Main (Electron) — ipc.ts valide chaque requête                 │
-│  ├─ services/  scanner · traffic · connectivity · connections  │
-│  │             diagnostics · network-info · oui · platform/*   │
-│  ├─ alerts/engine.ts   règles, seuils, cooldown, notifications │
-│  ├─ scheduler.ts       tâches périodiques verrouillées         │
-│  ├─ data/              database · repositories · export        │
-│  └─ settings/store.ts  validation, profils, persistance        │
-└────────────────────────────────────────────────────────────────┘
+┌────────────────────┐      IPC typé (src/shared/ipc.ts)      ┌────────────────────┐
+│ Renderer (React)   │ ─────────────────────────────────────▶ │ Main Electron      │
+│ contextIsolation   │ ◀───────────────────────────────────── │ SQLite + réseau    │
+│ sandbox, no Node   │        preload minimal exposé           │ connecteurs        │
+└────────────────────┘                                          └────────────────────┘
 ```
 
-Trois règles structurent le code :
+- `nodeIntegration: false`, `contextIsolation: true`, `sandbox: true`.
+- `preload/index.ts` n’expose que `window.internetdna` (API blanche, pas d’objet Node).
+- `src/main/ipc.ts` revalide chaque entrée (identifiants entiers, bornes, chaînes) et renvoie des erreurs courtes.
+- Ajouter un canal implique : `src/shared/ipc.ts` → `src/preload/index.ts` → handler main → type `window.internetdna` côté renderer.
 
-1. **Aucune donnée inventée** : chaque valeur affichée provient d'un service qui lit le système ; les services
-   renvoient explicitement `null`/vide quand la mesure est impossible, et l'interface affiche alors un état vide.
-2. **Aucune confiance dans l'interface** : chaque handler IPC revalide ses entrées (types, bornes, noms d'hôtes).
-   Les commandes système sont figées dans le code et exécutées via `execFile` (jamais de shell).
-3. **Séparation des responsabilités** : collecte (services), persistance (dépôts), décision (moteur d'alertes),
-   présentation (renderer). Aucun module du renderer n'accède au disque ni au réseau.
+## 3. Assemblage
 
-## 2. Cycle de vie
+`src/main/context.ts` construit :
 
-1. `app.whenReady()` → ouverture de la base (`data/database.ts`, WAL + migrations).
-2. Création du contexte (`context.ts`) : services, dépôts, moteur d'alertes, planificateur.
-3. Enregistrement des handlers IPC (`ipc.ts`) puis création de la fenêtre et de la zone de notification.
-4. Le planificateur démarre les tâches périodiques selon les paramètres (trafic, latence, connexions, scan auto,
-   purge). Les tâches sont verrouillées : une tâche lente ne peut pas se superposer à elle-même.
-5. `before-quit` → arrêt des tâches, fermeture propre de SQLite.
+- la base SQLite (`data/database.ts`) et ses dépôts (`ScanRepository`, `MonitoringRepository`, `SettingsStore`) ;
+- les connecteurs réseau (`services/net/*`) partageant un `HttpClient` défensif ;
+- `AnalyzerService` (orchestration) ;
+- `Scheduler` (surveillances périodiques, purge) ;
+- le nettoyage/arrêt (fermeture base, timers).
 
-## 3. Schéma de la base (SQLite, mode WAL)
+`src/main/index.ts` crée la fenêtre, la zone de notification, le menu, applique les paramètres de session,
+charge le renderer et gère la capture de développement.
 
-| Table | Rôle |
-| --- | --- |
-| `devices` | Appareils connus : IP, MAC, fabricant, nom personnalisé, description, étiquettes, type, statut, approbation, première/dernière détection, ports ouverts |
-| `device_presence` | Historique des changements d'état (en ligne / hors ligne) par appareil |
-| `scans` | Un enregistrement par scan : plage, dates, durées, nombre d'hôtes |
-| `scan_devices` | Association scan ↔ appareil (résultat de chaque scan) |
-| `traffic_minutes` | Agrégats de trafic par minute et par interface (octets, débits) |
-| `traffic_totals` | Compteurs cumulés par interface (base des deltas) |
-| `alerts` | Alertes : type, priorité, titre, message, appareil, règle, acquittement |
-| `events` | Journal général : catégorie, type, message, métadonnées JSON |
-| `latency_samples` | Mesures de latence, gigue, perte, état Internet/passerelle/DNS |
-| `diagnostics` | Rapports de diagnostic (résultats JSON, score) |
-| `settings` | Paramètres et profils personnalisés (JSON) |
+## 4. Contrat de données
 
-Index sur `devices(mac|ip|status)`, `alerts(created_at|read)`, `events(category, created_at)`,
-`traffic_minutes(bucket)`, `latency_samples(ts)`, `device_presence(device_id, changed_at)`.
+`src/shared/types.ts` définit les objets échangés :
 
-## 4. Contrat IPC
+- `Target` : URL normalisée (`url`, `host`, `rootDomain`, `scheme`, `port`).
+- `ScanSummary` / `ScanDetail` : synthèse listable + détail complet d’une analyse.
+- `DomainIdentity`, `Technology`, `DnsRecord`, `CertificateInfo`, `InfrastructureNode`, `ExternalService`,
+  `Relationship`, `Finding`, `ScoreReport`, `ChangeSummary`, `SourceReport`, `GraphData`.
+- `MonitoringEntry`, `Settings`, `DashboardSnapshot`.
 
-`src/shared/ipc.ts` définit les noms de canaux et les signatures. Le preload expose exactement ces méthodes.
+Chaque élément porte `source` et `confidence` lorsque pertinent. Les unions (`Confidence`,
+`TechCategory`, `NodeCategory`, `RelationKind`, `Severity`) sont typées strictement.
 
-| Domaine | Méthodes |
-| --- | --- |
-| Application | `getAppInfo`, `getSettings`, `updateSettings`, `resetSettings`, `listProfiles`, `saveProfile`, `applyProfile`, `deleteProfile`, `openLogs`, `openDataFolder`, `resetData`, `openExternal` |
-| Réseau | `getNetworkInfo`, `getConnectivity`, `checkConnectivity`, `getTraffic`, `getTrafficSeries`, `getConnections`, `getTopProcesses` |
-| Scanner | `startScan`, `cancelScan`, `getScanStatus`, `getScans`, `compareScans` |
-| Appareils | `listDevices`, `getDevice`, `updateDevice`, `deleteDevice`, `approveDevice`, `getDevicePresence` |
-| Alertes | `listAlerts`, `markAlertRead`, `markAllAlertsRead`, `clearAlerts`, `testNotification` |
-| Historique | `queryHistory`, `getStats`, `exportData` |
-| Diagnostic | `runDiagnostics`, `runDiagnosticTest`, `getLastDiagnostics`, `traceroute` |
-| Événements temps réel | `live:network`, `live:traffic`, `live:connectivity`, `live:scan`, `live:alert`, `live:devices`, `live:connections`, `navigate` |
+## 5. Pipeline d’analyse
 
-Chaque handler retourne une structure sérialisable ; les erreurs sont converties en messages courts et
-journalisées côté processus principal (jamais de pile d'exécution exposée à l'interface).
+```
+normalizeTarget(input)
+  └─ refus : schéma, TLD spécial, IP privée/réservée, port non autorisé, identifiants
 
-### Contrôle d'origine
+ScanRepository.create(...)  (statut running)
 
-`src/main/security.ts` vérifie chaque appel avant d'exécuter le handler :
+DNS :
+  query(root, A/AAAA/MX/NS/TXT/CAA/SOA/CNAME/DS/SRV)
+  query(_dmarc.root, TXT)
+  query(host, A/AAAA)
+  fournisseurs DNS/MX déduits des NS/MX
+  SPF/DMARC analysés par des parseurs purs
 
-1. le cadre émetteur doit être le cadre **principal** (une iframe injectée est refusée) ;
-2. `event.sender.id` doit correspondre à la fenêtre applicative ;
-3. l'URL doit être `file://` (version empaquetée) ou le serveur Vite (développement).
+En parallèle, sources indépendantes :
+  RDAP domaine (registrar, dates, statuts, DNSSEC)
+  TLS (handshake réel, certificat, chaîne, SAN, protocole)
+  HTTP (document unique, en-têtes, HTML, ressources, contrôle HTTP→HTTPS)
+  crt.sh (noms CT filtrés, résolution publique vérifiée)
+  RDAP IP + ASN + reverse DNS pour chaque adresse publique
 
-Un refus écrit une ligne `IPC <canal> refusé : <raison>` dans le journal et renvoie une erreur générique.
+Corrélation :
+  infrastructure (ASN, préfixe, registre, CDN/cloud, anyrole/role)
+  technologies (signatures locales sur en-têtes/HTML/scripts/cookies/méta)
+  services tiers (ressources externes + catalogue)
+  graphe (nœuds/arêtes vérifiés)
+  changement vs analyse précédente
+  constats (27 règles)
+  score (5 dimensions)
 
-`hardenSession()` complète la défense en profondeur : toutes les permissions de session sont refusées et
-`webRequest.onBeforeRequest` annule toute requête du renderer vers un hôte non local (seuls `file://`,
-`devtools://`, `blob:`, `data:` et le serveur de développement sont autorisés).
+ScanRepository.saveResults + finish(status complete|partial|failed)
+IPC → renderer
+```
 
-### Validation des entrées
+### Progression
 
-`src/main/validation.ts` fournit `asString`, `asInt`, `asBool`, `asEnum`, `asHost`. Les cibles réseau (scan,
-traceroute) passent par `asHost`, qui n'accepte qu'une IPv4 valide, un CIDR privé de préfixe 16–32 ou un nom
-d'hôte court — jamais une chaîne contenant un séparateur de commande. Les identifiants, limites de pagination,
-formats d'export et catégories sont bornés de la même manière.
+`AnalysisProgress` diffuse des phases réelles (`prepare`, `dns`, `registration`, `tls`, `http`,
+`subdomains`, `infrastructure`, `correlate`, `persist`) avec `completed/total` et un pourcentage calculé.
+Aucune animation artificielle : le pourcentage suit l’achèvement effectif des tâches.
 
-## 5. Adaptateurs plateforme
+### Échec partiel
 
-`services/platform/{windows,linux,darwin}.ts` implémentent la même interface `PlatformAdapter` :
+Chaque tâche asynchrone possède un `catch` local qui ajoute un `SourceReport` en erreur. Une panne de
+crt.sh, TLS ou RDAP ne fait pas échouer l’analyse entière : elle devient `partial`. `failed` est réservé
+aux erreurs d’orchestration/persistance inattendues.
 
-| Capacité | Windows | Linux | macOS |
-| --- | --- | --- | --- |
-| Route/passerelle | `route print` / `Get-NetRoute` | `/proc/net/route`, `ip route`, `route -n` | `route -n get default` |
-| ARP | `arp -a` | `ip neigh`, `arp -an`, `/proc/net/arp` | `arp -an` |
-| Connexions | `netstat -ano` + `tasklist` | `ss`, `netstat`, `/proc/net/*` + `/proc/<pid>/fd` | `lsof -i`, `netstat` |
-| Compteurs | `Get-NetAdapterStatistics` | `/proc/net/dev` | `netstat -ib` |
-| Ping | `ping -n` | `ping -c` (repli TCP si absent) | `ping -c` |
-| Traceroute | `tracert -d` | `traceroute -n` | `traceroute -n` |
+## 6. Client HTTP défensif
 
-Les parseurs (`services/platform/parsers/*`) sont purs et testés sur des sorties réelles de chaque système.
+`src/main/services/net/http.ts` :
 
-## 6. Moteur d'alertes
+- `normalizeTarget` puis `resolvePublic` (résolution + `assessIp`) ;
+- adresse validée **épinglée** via une fonction `lookup` personnalisée (compatible `all: true` de Node 22+) ;
+- chaque redirection repasse par `resolvePublic` ;
+- limites : timeout ≤ 60 s, corps ≤ 8 Mio, 5 redirections, en-têtes ≤ 32 Kio, valeurs tronquées ;
+- `accept-encoding: identity` pour éviter les bombes de décompression, tout en décodant gzip/deflate/br
+  si un serveur en renvoie ;
+- erreurs typées (`HttpErrorCode`) : `invalid-url`, `blocked-target`, `dns-failure`, `timeout`,
+  `too-large`, `redirect-limit`, `http-status`, `tls`, `network`, `parse`.
 
-`alerts/engine.ts` reçoit des faits (nouvel appareil, changement de connectivité, échantillon de trafic,
-changement de configuration réseau, appareils hors ligne) et applique les règles des paramètres. Chaque règle
-dispose d'un seuil et d'un délai de repos (`cooldownMinutes`) pour éviter le spam. Une alerte génère une ligne
-`alerts`, un événement `events`, une notification système (si autorisée) et un message `live:alert`.
+## 7. Connecteurs
 
-## 7. Performance et robustesse
+| Fichier | Rôle | Notes |
+|---|---|---|
+| `dns.ts` | DoH Cloudflare puis Google | cache TTL, rate limiter, parseur `parseDohAnswer`, SPF/DMARC purs |
+| `rdap.ts` | RDAP domaine et IP via `rdap.org` | normalisation des dates, vCard, préfixe CIDR, registre déduit de l’URL |
+| `asn.ts` | ipinfo.io | parse `AS<num> <nom>`, organisation, pays, anycast |
+| `ct.ts` | crt.sh | nettoyage des jokers, déduplication, filtre du domaine racine, plafond |
+| `tls.ts` | handshake TLS direct | `X509Certificate`, `checkHost`, chaîne, `stateOf`, erreurs explicites |
+| `http.ts` | document HTML | taille, redirections, en-têtes, cookies (noms seulement) |
 
-* Collecte : échantillonnage à intervalle configurable (2 s par défaut pour le trafic), écriture agrégée par minute.
-* Scanner : concurrence bornée, délais courts, arrêt possible, verrou empêchant deux scans simultanés.
-* Réseau : chaque appel système a un délai maximal ; un échec est journalisé et renvoyé comme indisponible.
-* Mémoire : séries limitées en RAM (historique glissant), données anciennes purgées selon la rétention.
-* Interface : abonnements temps réel nettoyés au démontage des composants, aucun polling redondant.
+Chaque opération renvoie `{ data, report }` via `runConnector` : état `ok|error|disabled`, durée,
+tentatives, cache, message court. Aucune exception non gérée ne remonte au renderer.
 
-### Résilience de la base
+## 8. Score
 
-* Au démarrage, `PRAGMA quick_check` valide le fichier. Si la base est illisible, elle est renommée
-  `netwatch.db.corrupt-<horodatage>` (avec ses fichiers `-wal`/`-shm`) et une base neuve est créée : l'application
-  démarre toujours.
-* `backupDatabase()` utilise l'API de sauvegarde à chaud de SQLite (cohérente en mode WAL).
-* La restauration vérifie l'intégrité de la sauvegarde avant de remplacer le fichier, puis relance l'application.
-* La fermeture (`before-quit`) exécute `context.close()` : arrêt des minuteurs, écriture des agrégats, fermeture
-  de la base.
+`computeScore` calcule cinq dimensions pondérées :
 
-### Détection d'anomalie de trafic
+| Dimension | Poids | Exemples de critères |
+|---|---|---|
+| Infrastructure | 0,20 | résolution, ASN, organisation, pays, hébergeur, NS |
+| Configurations publiques | 0,25 | HTTPS, HSTS, CSP, nosniff, frame, SPF, DMARC, CAA, DNSSEC |
+| Visibilité technologique | 0,15 | HTML, serveur, framework, CMS, volume, CDN, services |
+| Qualité des certificats | 0,25 | présence, validité, renouvellement > 30 j, confiance, nom, TLS, clé |
+| Complétude | 0,15 | succès DNS, RDAP, TLS, HTTP, ASN, CT |
 
-`AlertEngine.onTraffic` conserve une fenêtre glissante de 120 échantillons (≈ 4 minutes à 2 s). Après 30
-échantillons, un débit supérieur à `moyenne + max(3 σ, 2 × moyenne)` et à 4 Mbit/s déclenche une alerte
-`traffic-anomaly` qui indique la moyenne mesurée et rappelle qu'un pic n'est pas une preuve d'attaque.
+- Un critère non évaluable vaut `null` et est exclu du calcul.
+- Une dimension sans critère évaluable vaut `null`.
+- Le score global n’est calculé que si au moins deux dimensions sont évaluables.
+- La couverture = sources `ok` / sources non désactivées.
+- Aucun score n’est inventé : l’interface affiche un état inconnu si les données manquent.
+
+## 9. Constats
+
+`findings.ts` regroupe des règles par domaine :
+
+- TLS : expiré, expirant, autosigné, nom incohérent, chaîne non fiable, clé faible, protocole obsolète ;
+- DNS : SPF/DMARC absents, DMARC `p=none`, CAA absent, DNSSEC non signé, SOA/NS incohérents, adresse non publique ;
+- HTTP : site injoignable, HTTPS non forcé ;
+- En-têtes : HSTS, CSP, CSP unsafe-inline, nosniff, frame, referrer, permissions, version divulguée ;
+- Technologies : PHP EOL, jQuery obsolète ;
+- Changements : changement d’infrastructure (gravité `info`).
+
+Chaque constat contient `ruleId`, catégorie, gravité, titre, description, explication, preuves, recommandation,
+limites et confiance. Le tri est stable : gravité puis titre.
+
+## 10. Graphe
+
+`buildGraph` ne crée un nœud/arête que si la donnée source existe. Relations nommées :
+`résout vers`, `utilise le DNS de`, `hébergé chez`, `charge depuis`, `utilise`, `présente le certificat`,
+`délègue à`, `annonce`, `appartient à`.
+
+`layoutGraph` produit une disposition radiale **déterministe** (pas de simulation aléatoire) :
+domaine au centre, anneaux par catégorie, déphasage par anneau, échelle bornée au cadre. Le rendu SVG
+gère zoom, pan, recherche, filtres, sélection et export PNG/SVG ; le rapport HTML dessine une version
+statique via la même disposition.
+
+## 11. Persistance
+
+Tables : `domains`, `scans`, `technologies`, `dns_records`, `certificates`, `infrastructure`,
+`external_services`, `relationships`, `findings`, `scan_changes`, `monitoring`, `scan_sources`, `settings`.
+
+- Les objets composites (identité, HTTP, score, graphe) sont stockés en JSON dans `scans`, car ils
+  décrivent un instantané complet et ne sont pas interrogés séparément.
+- Les entités listables/filtrables ont leur propre table avec clé étrangère `scan_id` et index.
+- Migrations versionnées via `PRAGMA user_version`.
+- Suppression d’un scan : cascade sur les tables filles ; les domaines sont recalculés.
+- Surveillance : contrainte d’unicité par domaine, mise à jour idempotente, intervalle borné 1–168 h.
+
+## 12. Exports
+
+- **JSON** : `ScanDetail` complet, métadonnées de génération.
+- **CSV** : sections séparées par des commentaires `#`, échappement RFC 4180 (`;`), preuves optionnelles.
+- **PDF** : `report-html.ts` génère un document HTML autonome (CSS inline, CSP, aucune ressource distante)
+  puis Electron l’imprime en PDF via `webContents.printToPDF`. Une carte SVG statique, les constats, les
+  recommandations et les sources sont inclus.
+
+## 13. Internationalisation et thèmes
+
+- Dictionnaires typés `fr.ts` / `en.ts` : toute clé absente de `en` casse le typecheck.
+- `translate()` interpole `{var}` et retombe sur le français puis sur la clé.
+- Thèmes via variables CSS (`styles/tokens.css`) ; aucun composant ne code une couleur en dur (hors palettes
+  de graphiques documentées).
+
+## 14. Tests
+
+| Fichier | Couverture |
+|---|---|
+| `target.test.ts` | normalisation, refus SSRF, ports/TLD |
+| `dns.test.ts` | DoH, SPF/DMARC, fournisseurs, TTL |
+| `rdap.test.ts` / `ct.test.ts` | RDAP, ASN, CT, SAN |
+| `analysis.test.ts` | signatures, versions, services |
+| `quality.test.ts` | constats, score, absence de données |
+| `diff-graph.test.ts` | changements, graphe, disposition |
+| `storage.test.ts` | migrations, dépôts, surveillance, paramètres |
+| `export.test.ts` / `i18n.test.ts` | exports, échappement, parité FR/EN |
+| `analyzer.test.ts` | pipeline complet avec connecteurs simulés, échecs partiels, concurrence |
+
+Les fixtures et réponses simulées vivent dans `tests/fixtures` et `tests/factories.ts`.
+
+## 15. Build
+
+`electron-vite` compile trois cibles (`main`, `preload`, `renderer`) dans `out/`. `electron-builder`
+produit NSIS + portable Windows, AppImage Linux, DMG macOS. `better-sqlite3` est en N-API :
+`npmRebuild: false`, binaires multi-plateformes inclus, packaging croisé possible.

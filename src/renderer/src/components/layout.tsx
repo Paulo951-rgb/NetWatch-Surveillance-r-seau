@@ -1,99 +1,130 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import { useI18n } from '../i18n'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import type { ScanSummary } from '@shared/types'
+import { useI18n, type TranslationKey } from '../i18n'
 import { useSettings } from '../hooks/useSettings'
 import {
-  IconBell,
+  IconArrowLeft,
+  IconBook,
+  IconClock,
   IconDashboard,
-  IconDevices,
-  IconDiagnostics,
-  IconHistory,
-  IconMap,
+  IconFile,
+  IconFingerprint,
+  IconGraph,
   IconMaximize,
+  IconMenu,
   IconMinimize,
   IconMoon,
-  IconRadar,
+  IconPlus,
   IconRestore,
+  IconSearch,
   IconSettings,
+  IconShield,
   IconSun,
-  IconTraffic,
+  IconTarget,
   IconX
 } from './Icons'
 
-export type Route =
-  | 'dashboard'
-  | 'scanner'
-  | 'devices'
-  | 'traffic'
-  | 'connections'
-  | 'alerts'
-  | 'history'
-  | 'diagnostics'
+export type ScanTab =
+  | 'overview'
+  | 'identity'
+  | 'technologies'
+  | 'dns'
+  | 'infrastructure'
+  | 'tls'
+  | 'services'
+  | 'sources'
   | 'map'
-  | 'settings'
+  | 'compare'
 
-export const ROUTES: Route[] = [
-  'dashboard',
-  'scanner',
-  'devices',
-  'traffic',
-  'connections',
-  'alerts',
-  'history',
-  'diagnostics',
+export type Route =
+  | { name: 'dashboard' }
+  | { name: 'new' }
+  | { name: 'history' }
+  | { name: 'map' }
+  | { name: 'monitoring' }
+  | { name: 'reports' }
+  | { name: 'settings' }
+  | { name: 'about' }
+  | { name: 'scan'; id: number; tab: ScanTab }
+
+const SCAN_TABS: ScanTab[] = [
+  'overview',
+  'identity',
+  'technologies',
+  'dns',
+  'infrastructure',
+  'tls',
+  'services',
+  'sources',
   'map',
-  'settings'
+  'compare'
 ]
 
 export function parseRoute(path: string): Route {
-  const clean = path.replace(/^\//, '').split('?')[0]
-  return (ROUTES as string[]).includes(clean) ? (clean as Route) : 'dashboard'
+  const segments = path.replace(/^\//, '').split('?')[0].split('/').filter(Boolean)
+  if (segments.length === 0) return { name: 'dashboard' }
+  const [head, second, third] = segments
+  if (head === 'new') return { name: 'new' }
+  if (head === 'history') return { name: 'history' }
+  if (head === 'map' || head === 'cartography') return { name: 'map' }
+  if (head === 'monitoring') return { name: 'monitoring' }
+  if (head === 'reports') return { name: 'reports' }
+  if (head === 'settings') return { name: 'settings' }
+  if (head === 'about') return { name: 'about' }
+  if (head === 'scan' && second) {
+    const id = Number(second)
+    if (!Number.isInteger(id) || id <= 0) return { name: 'dashboard' }
+    const tab = (SCAN_TABS as string[]).includes(third ?? '') ? (third as ScanTab) : 'overview'
+    return { name: 'scan', id, tab }
+  }
+  return { name: 'dashboard' }
 }
 
-const NAV_ICONS: Record<Route, (props: { size?: number }) => ReactNode> = {
-  dashboard: IconDashboard,
-  scanner: IconRadar,
-  devices: IconDevices,
-  traffic: IconTraffic,
-  connections: IconTraffic,
-  alerts: IconBell,
-  history: IconHistory,
-  diagnostics: IconDiagnostics,
-  map: IconMap,
-  settings: IconSettings
+export function routePath(route: Route): string {
+  if (route.name === 'scan') return `/scan/${route.id}/${route.tab}`
+  return `/${route.name}`
+}
+
+function navKey(route: Route): string {
+  if (route.name === 'scan') {
+    if (route.tab === 'map') return 'map'
+    if (route.tab === 'compare') return 'history'
+    return 'history'
+  }
+  return route.name
 }
 
 export function TitleBar(): ReactNode {
   const [maximized, setMaximized] = useState(false)
-
   useEffect(() => {
-    void window.netwatch.isWindowMaximized().then(setMaximized)
-    return window.netwatch.onWindowMaximized(setMaximized)
+    void window.internetdna.isWindowMaximized().then(setMaximized)
+    return window.internetdna.onWindowMaximized(setMaximized)
   }, [])
-
   return (
     <header className="titlebar">
       <div className="titlebar-brand">
-        <img src="./logo.png" alt="" />
-        <span>NetWatch</span>
+        <span className="brand-mark">
+          <IconFingerprint size={17} />
+        </span>
+        <span className="brand-name">
+          Internet<span>DNA</span>
+        </span>
+        <span className="brand-tag tiny">v1.0</span>
       </div>
       <div className="titlebar-controls">
-        <button
-          className="titlebar-button"
-          onClick={() => void window.netwatch.minimizeWindow()}
-          aria-label="Réduire"
-        >
+        <button className="titlebar-button" onClick={() => void window.internetdna.minimizeWindow()} aria-label="Réduire">
           <IconMinimize size={15} />
         </button>
         <button
           className="titlebar-button"
-          onClick={() => void window.netwatch.toggleMaximizeWindow().then(setMaximized)}
+          onClick={() => void window.internetdna.toggleMaximizeWindow().then(setMaximized)}
           aria-label={maximized ? 'Restaurer' : 'Agrandir'}
         >
           {maximized ? <IconRestore size={14} /> : <IconMaximize size={13} />}
         </button>
         <button
           className="titlebar-button danger"
-          onClick={() => void window.netwatch.closeWindow()}
+          onClick={() => void window.internetdna.closeWindow()}
           aria-label="Fermer"
         >
           <IconX size={15} />
@@ -103,181 +134,204 @@ export function TitleBar(): ReactNode {
   )
 }
 
-interface SidebarProps {
-  route: Route
-  onNavigate: (route: Route) => void
-  unreadAlerts: number
-  online: boolean
-  collapsed: boolean
-  onToggleCollapsed: () => void
-}
+const NAV_MAIN: { route: Route; key: TranslationKey; icon: (props: { size?: number }) => ReactNode }[] = [
+  { route: { name: 'dashboard' }, key: 'nav.dashboard', icon: IconDashboard },
+  { route: { name: 'new' }, key: 'nav.new', icon: IconPlus },
+  { route: { name: 'history' }, key: 'nav.history', icon: IconClock },
+  { route: { name: 'map' }, key: 'nav.map', icon: IconGraph }
+]
+const NAV_TOOLS: { route: Route; key: TranslationKey; icon: (props: { size?: number }) => ReactNode }[] = [
+  { route: { name: 'monitoring' }, key: 'nav.monitoring', icon: IconShield },
+  { route: { name: 'reports' }, key: 'nav.reports', icon: IconFile }
+]
+const NAV_SYSTEM: { route: Route; key: TranslationKey; icon: (props: { size?: number }) => ReactNode }[] = [
+  { route: { name: 'settings' }, key: 'nav.settings', icon: IconSettings },
+  { route: { name: 'about' }, key: 'nav.about', icon: IconBook }
+]
 
 export function Sidebar({
   route,
   onNavigate,
-  unreadAlerts,
-  online,
   collapsed,
   onToggleCollapsed
-}: SidebarProps): ReactNode {
+}: {
+  route: Route
+  onNavigate: (route: Route) => void
+  collapsed: boolean
+  onToggleCollapsed: () => void
+}): ReactNode {
   const { t } = useI18n()
   const { settings } = useSettings()
-  const [version, setVersion] = useState('')
+  const active = navKey(route)
 
-  useEffect(() => {
-    void window.netwatch.getAppInfo().then((info) => setVersion(info.version))
-  }, [])
-
-  const main: Route[] = ['dashboard', 'scanner', 'devices', 'traffic', 'connections', 'alerts']
-  const tools: Route[] = ['map', 'diagnostics', 'history']
-
-  const renderItem = (item: Route): ReactNode => {
-    const Icon = NAV_ICONS[item]
-    const label =
-      item === 'connections'
-        ? t('nav.connections')
-        : t(`nav.${item === 'scanner' ? 'scanner' : item}` as never)
+  const item = (entry: (typeof NAV_MAIN)[number]): ReactNode => {
+    const Icon = entry.icon
+    const isActive = active === entry.route.name
     return (
       <button
-        key={item}
-        className={`nav-item${route === item ? ' active' : ''}`}
-        onClick={() => onNavigate(item)}
-        title={label}
+        key={entry.route.name}
+        className={`nav-item${isActive ? ' active' : ''}`}
+        onClick={() => onNavigate(entry.route)}
+        aria-current={isActive ? 'page' : undefined}
+        title={t(entry.key)}
       >
-        <Icon size={18} />
-        <span className="truncate">{label}</span>
-        {item === 'alerts' && unreadAlerts > 0 ? <span className="nav-badge">{unreadAlerts > 99 ? '99+' : unreadAlerts}</span> : null}
+        <span className="nav-icon">
+          <Icon size={18} />
+        </span>
+        <span className="nav-label">{t(entry.key)}</span>
       </button>
     )
   }
 
   return (
-    <aside className="sidebar">
-      <div className="brand">
-        <img src="./logo.png" alt="NetWatch" />
-        <div className="brand-text">
-          <span className="brand-name">NetWatch</span>
-          <span className="brand-tag">{t('app.tagline')}</span>
-        </div>
+    <nav className={`sidebar${collapsed ? ' collapsed' : ''}`} aria-label="Navigation principale">
+      <div className="sidebar-section">
+        <div className="sidebar-title">{t('nav.sectionMain')}</div>
+        {NAV_MAIN.map(item)}
       </div>
-
-      <div className="nav-section-label">{t('nav.section.main')}</div>
-      <nav className="nav">{main.map(renderItem)}</nav>
-
-      <div className="nav-section-label">{t('nav.section.tools')}</div>
-      <nav className="nav">{tools.map(renderItem)}</nav>
-
-      <div className="nav-section-label">{t('nav.section.system')}</div>
-      <nav className="nav">{renderItem('settings')}</nav>
-
+      <div className="sidebar-section">
+        <div className="sidebar-title">{t('nav.sectionTools')}</div>
+        {NAV_TOOLS.map(item)}
+      </div>
+      <div className="sidebar-section">
+        <div className="sidebar-title">{t('nav.sectionSystem')}</div>
+        {NAV_SYSTEM.map(item)}
+      </div>
       <div className="sidebar-footer">
-        <div className="status-line">
-          <span className={`dot ${online ? 'online' : 'offline'}`} />
-          <span>{online ? t('common.online') : t('common.offline')}</span>
-        </div>
-        {settings ? (
-          <div className="row between">
-            <span>v{version || '1.0.0'}</span>
-            <span>{settings.theme === 'dark' ? 'Sombre' : 'Clair'}</span>
-          </div>
-        ) : null}
-        <button
-          className="sidebar-toggle"
-          onClick={onToggleCollapsed}
-          title={collapsed ? 'Déplier la navigation' : 'Replier la navigation'}
-          aria-label={collapsed ? 'Déplier la navigation' : 'Replier la navigation'}
-          aria-expanded={!collapsed}
-        >
-          <span className="chevron">{collapsed ? '»' : '«'}</span>
-          <span className="sidebar-toggle-label">Replier</span>
+        <button className="nav-item subtle" onClick={onToggleCollapsed} title={t('common.filter')}>
+          <span className="nav-icon">
+            <IconMenu size={17} />
+          </span>
+          <span className="nav-label">•••</span>
         </button>
+        <div className="sidebar-note">
+          <IconTarget size={13} />
+          <span>{t('app.footer')}</span>
+        </div>
+        {settings?.theme === 'dark' ? <span className="hidden" aria-hidden="true"><IconMoon size={1} /></span> : <span className="hidden" aria-hidden="true"><IconSun size={1} /></span>}
       </div>
-    </aside>
+    </nav>
   )
 }
 
-interface TopBarProps {
+export function TopBar({
+  route,
+  onNavigate
+}: {
   route: Route
-  online: boolean
-  unreadAlerts: number
   onNavigate: (route: Route) => void
-}
-
-export function TopBar({ route, online, unreadAlerts, onNavigate }: TopBarProps): ReactNode {
+}): ReactNode {
   const { t } = useI18n()
-  const { settings, update } = useSettings()
+  const [query, setQuery] = useState('')
+  const [results, setResults] = useState<ScanSummary[]>([])
+  const [open, setOpen] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  const closeTimer = useRef<number | null>(null)
 
-  const titles: Record<Route, { title: string; subtitle: string }> = {
-    dashboard: { title: t('dash.title'), subtitle: t('dash.subtitle') },
-    scanner: { title: t('scan.title'), subtitle: t('scan.subtitle') },
-    devices: { title: t('devices.title'), subtitle: t('devices.subtitle') },
-    traffic: { title: t('traffic.title'), subtitle: t('traffic.subtitle') },
-    connections: { title: t('conn.title'), subtitle: t('conn.subtitle') },
-    alerts: { title: t('alerts.title'), subtitle: t('alerts.subtitle') },
-    history: { title: t('history.title'), subtitle: t('history.subtitle') },
-    diagnostics: { title: t('diag.title'), subtitle: t('diag.subtitle') },
-    map: { title: t('map.title'), subtitle: t('map.subtitle') },
-    settings: { title: t('set.title'), subtitle: t('set.subtitle') }
+  useEffect(() => {
+    const handler = (event: KeyboardEvent): void => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        inputRef.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [])
+
+  useEffect(() => {
+    if (!focused) return
+    const value = query.trim()
+    if (value.length < 2) {
+      setResults([])
+      return
+    }
+    const timer = window.setTimeout(() => {
+      void window.internetdna
+        .listScans({ domain: value, limit: 6 })
+        .then((page) => {
+          setResults(page.items.filter((scan) => scan.status !== 'running'))
+          setOpen(true)
+        })
+        .catch(() => setResults([]))
+    }, 220)
+    return () => window.clearTimeout(timer)
+  }, [query, focused])
+
+  const go = (scan: ScanSummary): void => {
+    setQuery('')
+    setResults([])
+    setOpen(false)
+    onNavigate({ name: 'scan', id: scan.id, tab: 'overview' })
   }
-
-  const meta = titles[route]
 
   return (
     <div className="topbar">
-      <div className="topbar-title">
-        <h1>{meta.title}</h1>
-        <p>{meta.subtitle}</p>
+      <div className="topbar-context">
+        {route.name === 'scan' ? (
+          <button className="btn ghost sm" onClick={() => onNavigate({ name: 'history' })}>
+            <IconArrowLeft size={14} /> {t('nav.history')}
+          </button>
+        ) : (
+          <span className="topbar-page">
+            {t(`nav.${route.name}` as TranslationKey)}
+          </span>
+        )}
       </div>
-      <div className="topbar-actions">
-        <span className={`badge ${online ? 'ok' : 'danger'}`} style={{ height: 26 }}>
-          <span className={`dot ${online ? 'online' : 'danger'}`} />
-          {online ? t('dash.internetOk') : t('dash.internetDown')}
+      <div className="global-search">
+        <span className="search-icon">
+          <IconSearch size={15} />
         </span>
-        <button
-          className="btn icon"
-          title={t('dash.scanNow')}
-          onClick={() => {
-            onNavigate('scanner')
-            setTimeout(() => window.dispatchEvent(new CustomEvent('netwatch:start-scan')), 120)
+        <input
+          ref={inputRef}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onFocus={() => {
+            setFocused(true)
+            if (results.length > 0) setOpen(true)
           }}
-        >
-          <IconRadar size={16} />
-        </button>
-        <button
-          className="btn icon"
-          title={t('alerts.title')}
-          onClick={() => onNavigate('alerts')}
-          style={{ position: 'relative' }}
-        >
-          <IconBell size={16} />
-          {unreadAlerts > 0 ? (
-            <span
-              style={{
-                position: 'absolute',
-                top: -5,
-                right: -5,
-                minWidth: 16,
-                height: 16,
-                borderRadius: 8,
-                background: 'var(--danger)',
-                color: '#fff',
-                fontSize: 10,
-                display: 'grid',
-                placeItems: 'center',
-                padding: '0 4px'
-              }}
-            >
-              {unreadAlerts > 9 ? '9+' : unreadAlerts}
-            </span>
-          ) : null}
-        </button>
-        <button
-          className="btn icon"
-          title={settings?.theme === 'dark' ? t('set.themeLight') : t('set.themeDark')}
-          onClick={() => void update({ theme: settings?.theme === 'dark' ? 'light' : 'dark' })}
-        >
-          {settings?.theme === 'dark' ? <IconSun size={16} /> : <IconMoon size={16} />}
-        </button>
+          onBlur={() => {
+            closeTimer.current = window.setTimeout(() => {
+              setFocused(false)
+              setOpen(false)
+            }, 180)
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && results.length > 0) go(results[0])
+            if (event.key === 'Escape') setOpen(false)
+          }}
+          placeholder={t('nav.searchPlaceholder')}
+          aria-label={t('nav.searchPlaceholder')}
+        />
+        <kbd>Ctrl K</kbd>
+        {open && focused ? (
+          <div className="search-results">
+            {results.length === 0 ? (
+              <div className="search-empty">{t('nav.searchEmpty')}</div>
+            ) : (
+              results.map((scan) => (
+                <button
+                  key={scan.id}
+                  className="search-result"
+                  onMouseDown={() => {
+                    if (closeTimer.current) window.clearTimeout(closeTimer.current)
+                  }}
+                  onClick={() => go(scan)}
+                >
+                  <span className="search-domain">{scan.domain}</span>
+                  <span className="search-meta">
+                    {new Date(scan.startedAt).toLocaleDateString('fr-FR')}
+                    {scan.score !== null ? ` · ${scan.score}/100` : ''}
+                  </span>
+                </button>
+              ))
+            )}
+            <button className="search-more" onClick={() => onNavigate({ name: 'history' })}>
+              {t('nav.searchMore')}
+            </button>
+          </div>
+        ) : null}
       </div>
     </div>
   )

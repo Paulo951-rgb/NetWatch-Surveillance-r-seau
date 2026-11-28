@@ -1,33 +1,22 @@
 import type {
-  Alert,
+  AnalysisProgress,
   AppInfo,
   BackupResult,
-  DatabaseIntegrity,
-  ConnectionSnapshot,
   DashboardSnapshot,
-  Device,
-  DeviceDetail,
-  DevicePatch,
-  DiagnosticReport,
-  DiagnosticResult,
+  DatabaseIntegrity,
+  DomainSummary,
+  ComparisonExportRequest,
   ExportRequest,
   ExportResult,
-  HistoryPage,
-  HistoryQuery,
-  LatencySnapshot,
-  MonitoringProfile,
-  NetworkInfo,
-  NetworkInterfaceInfo,
+  MonitoringEntry,
+  MonitoringInput,
   RestoreResult,
   ScanComparison,
-  ScanOptions,
-  ScanProgress,
+  ScanDetail,
+  ScanListPage,
+  ScanListQuery,
   ScanSummary,
-  Settings,
-  TrafficPeriod,
-  TrafficSeries,
-  TrafficSnapshot,
-  TracerouteResult
+  Settings
 } from './types'
 
 export const IPC = {
@@ -45,86 +34,53 @@ export const IPC = {
   settingsGet: 'settings:get',
   settingsUpdate: 'settings:update',
   settingsReset: 'settings:reset',
-  settingsProfiles: 'settings:profiles',
-  settingsApplyProfile: 'settings:apply-profile',
-  settingsSaveProfile: 'settings:save-profile',
-  settingsDeleteProfile: 'settings:delete-profile',
 
+  analysisStart: 'analysis:start',
+  analysisStatus: 'analysis:status',
+
+  scansList: 'scans:list',
+  scansGet: 'scans:get',
+  scansDelete: 'scans:delete',
+  scansClear: 'scans:clear',
+  compare: 'compare:get',
   dashboard: 'dashboard:get',
-  networkInfo: 'network:info',
-  networkRefresh: 'network:refresh',
-  networkInterfaces: 'network:interfaces',
+  domainsList: 'domains:list',
 
-  trafficSnapshot: 'traffic:snapshot',
-  trafficSeries: 'traffic:series',
+  monitoringList: 'monitoring:list',
+  monitoringAdd: 'monitoring:add',
+  monitoringUpdate: 'monitoring:update',
+  monitoringRemove: 'monitoring:remove',
+  monitoringRun: 'monitoring:run',
 
-  scanStart: 'scan:start',
-  scanCancel: 'scan:cancel',
-  scanStatus: 'scan:status',
-  scanHistory: 'scan:history',
-  scanCompare: 'scan:compare',
-
-  devicesList: 'devices:list',
-  deviceDetail: 'devices:detail',
-  deviceUpdate: 'devices:update',
-  deviceRemove: 'devices:remove',
-
-  alertsList: 'alerts:list',
-  alertsMarkRead: 'alerts:mark-read',
-  alertsMarkAllRead: 'alerts:mark-all-read',
-  alertsClear: 'alerts:clear',
-
-  connections: 'connections:snapshot',
-
-  history: 'history:list',
-
-  diagnosticsRun: 'diagnostics:run',
-  diagnosticsRunOne: 'diagnostics:run-one',
-  diagnosticsLast: 'diagnostics:last',
-  diagnosticsTraceroute: 'diagnostics:traceroute',
-
-  exportData: 'export:data',
+  exportScan: 'export:scan',
+  exportComparison: 'export:comparison',
   dataStats: 'data:stats',
-  dataPurge: 'data:purge',
   dataReset: 'data:reset'
 } as const
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC]
 
+export const LIVE_CHANNELS = {
+  progress: 'live:analysis-progress',
+  done: 'live:analysis-done',
+  settings: 'live:settings',
+  navigate: 'app:navigate',
+  windowMaximized: 'window:maximized'
+} as const
+
 export interface DataStats {
-  devices: number
-  onlineDevices: number
-  alerts: number
-  events: number
+  domains: number
   scans: number
-  trafficRows: number
-  latencySamples: number
+  technologies: number
+  certificates: number
+  findings: number
+  relationalRows: number
   databaseSizeBytes: number
   databasePath: string
-  oldestEventAt: number | null
+  oldestScanAt: number | null
 }
 
-export interface DeviceListQuery {
-  search?: string
-  status?: 'online' | 'offline' | 'all'
-  type?: string
-  approved?: 'all' | 'yes' | 'no'
-  newOnly?: boolean
-  limit?: number
-  offset?: number
-}
-
-export interface AlertListQuery {
-  limit?: number
-  offset?: number
-  severity?: 'info' | 'warning' | 'critical' | 'all'
-  unreadOnly?: boolean
-  from?: number
-  to?: number
-}
-
-/** API exposée à l'interface par le preload (contexte isolé). */
-export interface NetWatchApi {
+export interface InternetDnaApi {
   getAppInfo(): Promise<AppInfo>
   openLogs(): Promise<void>
   openDataFolder(): Promise<void>
@@ -139,72 +95,37 @@ export interface NetWatchApi {
   getSettings(): Promise<Settings>
   updateSettings(patch: unknown): Promise<Settings>
   resetSettings(): Promise<Settings>
-  getProfiles(): Promise<MonitoringProfile[]>
-  applyProfile(id: string): Promise<Settings>
-  saveProfile(input: { name: string; description: string; overrides: MonitoringProfile['overrides'] }): Promise<MonitoringProfile[]>
-  deleteProfile(id: string): Promise<MonitoringProfile[]>
 
+  startAnalysis(input: string): Promise<ScanDetail>
+  getAnalysisStatus(): Promise<AnalysisProgress | null>
+
+  listScans(query?: ScanListQuery): Promise<ScanListPage>
+  getScan(id: number): Promise<ScanDetail | null>
+  deleteScan(id: number): Promise<boolean>
+  clearScans(): Promise<boolean>
+  getComparison(scanId: number): Promise<ScanComparison | null>
   getDashboard(): Promise<DashboardSnapshot>
-  getNetworkInfo(): Promise<NetworkInfo>
-  refreshNetworkInfo(): Promise<NetworkInfo>
-  getNetworkInterfaces(): Promise<NetworkInterfaceInfo[]>
+  listDomains(): Promise<DomainSummary[]>
 
-  getTrafficSnapshot(): Promise<TrafficSnapshot>
-  getTrafficSeries(period: TrafficPeriod): Promise<TrafficSeries>
+  listMonitoring(): Promise<MonitoringEntry[]>
+  addMonitoring(input: MonitoringInput): Promise<MonitoringEntry>
+  updateMonitoring(patch: {
+    id: number
+    enabled?: boolean
+    intervalHours?: number
+    notify?: boolean
+  }): Promise<MonitoringEntry>
+  removeMonitoring(id: number): Promise<boolean>
+  runMonitoring(id: number): Promise<ScanDetail>
 
-  startScan(options?: ScanOptions): Promise<ScanSummary>
-  cancelScan(): Promise<boolean>
-  getScanStatus(): Promise<ScanProgress>
-  getScanHistory(limit?: number): Promise<ScanSummary[]>
-  compareScans(): Promise<ScanComparison>
-
-  listDevices(query?: DeviceListQuery): Promise<Device[]>
-  getDeviceDetail(id: number): Promise<DeviceDetail | null>
-  updateDevice(patch: DevicePatch): Promise<Device | null>
-  removeDevice(id: number): Promise<boolean>
-
-  listAlerts(query?: AlertListQuery): Promise<Alert[]>
-  markAlertRead(id: number): Promise<boolean>
-  markAllAlertsRead(): Promise<boolean>
-  clearAlerts(): Promise<boolean>
-
-  getConnections(): Promise<ConnectionSnapshot>
-
-  getHistory(query?: HistoryQuery): Promise<HistoryPage>
-
-  runDiagnostics(): Promise<DiagnosticReport>
-  runDiagnostic(key: string): Promise<DiagnosticResult>
-  getLastDiagnostics(): Promise<DiagnosticReport | null>
-  runTraceroute(target?: string): Promise<TracerouteResult>
-
-  exportData(request: ExportRequest): Promise<ExportResult>
+  exportScan(request: ExportRequest): Promise<ExportResult>
+  exportComparison(request: ComparisonExportRequest): Promise<ExportResult>
   getDataStats(): Promise<DataStats>
-  purgeData(days: number): Promise<number>
   resetData(): Promise<boolean>
 
-  onTraffic(callback: (payload: TrafficSnapshot) => void): () => void
-  onStatus(callback: (payload: import('./types').ConnectivityStatus) => void): () => void
-  onLatency(callback: (payload: LatencySnapshot) => void): () => void
-  onScanProgress(callback: (payload: ScanProgress) => void): () => void
-  onScanDone(callback: (payload: ScanSummary) => void): () => void
-  onAlert(callback: (payload: Alert) => void): () => void
-  onDevices(callback: (payload: Device[]) => void): () => void
-  onConnections(callback: (payload: ConnectionSnapshot) => void): () => void
+  onProgress(callback: (payload: AnalysisProgress) => void): () => void
+  onAnalysisDone(callback: (payload: ScanSummary) => void): () => void
   onSettings(callback: (payload: Settings) => void): () => void
   onNavigate(callback: (path: string) => void): () => void
   onWindowMaximized(callback: (maximized: boolean) => void): () => void
 }
-
-export const LIVE_CHANNELS = {
-  traffic: 'live:traffic',
-  status: 'live:status',
-  latency: 'live:latency',
-  scanProgress: 'live:scan-progress',
-  scanDone: 'live:scan-done',
-  alert: 'live:alert',
-  devices: 'live:devices',
-  connections: 'live:connections',
-  settings: 'live:settings',
-  navigate: 'app:navigate',
-  windowMaximized: 'window:maximized'
-} as const

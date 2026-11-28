@@ -1,322 +1,541 @@
 /**
- * Contrats de données partagés entre le processus principal, le preload
- * et l'interface. Aucun de ces types ne dépend d'Electron : ils sont
- * utilisables dans les tests unitaires.
+ * Modèle de données partagé entre le processus principal et l'interface.
+ * Toute valeur absente d'une source est représentée par `null` : aucune donnée
+ * n'est inventée pour combler un manque d'information.
  */
 
-export type DeviceType =
-  | 'computer'
-  | 'smartphone'
-  | 'tablet'
-  | 'printer'
-  | 'router'
-  | 'tv'
-  | 'console'
-  | 'iot'
-  | 'nas'
-  | 'camera'
-  | 'speaker'
-  | 'unknown'
+export type Severity = 'info' | 'low' | 'medium' | 'high'
+export type Confidence = 'high' | 'medium' | 'low'
+export type ScanTrigger = 'manual' | 'scheduled'
+export type ScanStatus = 'running' | 'complete' | 'partial' | 'failed'
 
-export type DeviceStatus = 'online' | 'offline'
+export type SourceId =
+  | 'doh-cloudflare'
+  | 'doh-google'
+  | 'rdap-domain'
+  | 'rdap-ip'
+  | 'crt-sh'
+  | 'ipinfo'
+  | 'tls'
+  | 'http'
+  | 'http-https'
+  | 'dns-reverse'
+  | 'local'
 
-export interface NetworkInterfaceInfo {
-  name: string
-  address: string
-  netmask: string
-  cidr: string | null
-  mac: string
-  family: 'IPv4' | 'IPv6'
-  internal: boolean
-  virtual: boolean
-}
+export type SourceState = 'ok' | 'unavailable' | 'disabled' | 'error'
 
-export interface NetworkInfo {
-  hostname: string
-  localIp: string | null
-  mac: string | null
-  gateway: string | null
-  dns: string[]
-  publicIp: string | null
-  publicIpEnabled: boolean
-  interfaces: NetworkInterfaceInfo[]
-  connectionType: 'ethernet' | 'wifi' | 'unknown'
-  ssid: string | null
-  subnet: string | null
-  updatedAt: number
-}
-
-export interface ConnectivityStatus {
-  internet: boolean
-  gateway: boolean
-  dns: boolean
-  latencyMs: number | null
-  gatewayLatencyMs: number | null
-  jitterMs: number | null
-  packetLoss: number | null
-  lastCheck: number
-  checking: boolean
-}
-
-export interface InterfaceTraffic {
-  name: string
-  rxRate: number
-  txRate: number
-  rxTotal: number
-  txTotal: number
-}
-
-export interface TrafficSnapshot {
-  timestamp: number
-  rxRate: number
-  txRate: number
-  rxTotal: number
-  txTotal: number
-  interfaces: InterfaceTraffic[]
-  source: string
-}
-
-export interface TrafficPoint {
-  t: number
-  rx: number
-  tx: number
-}
-
-export type TrafficPeriod = '1m' | '5m' | '30m' | '1h' | '24h' | '7d'
-
-export interface TrafficSeries {
-  period: TrafficPeriod
-  bucketMs: number
-  points: TrafficPoint[]
-  rxTotal: number
-  txTotal: number
-  peakRx: number
-  peakTx: number
-  avgRx: number
-  avgTx: number
-  live: boolean
-}
-
-export interface Device {
-  id: number
-  key: string
-  ip: string | null
-  mac: string | null
-  vendor: string | null
-  hostname: string | null
-  deviceType: DeviceType
-  status: DeviceStatus
-  firstSeen: number
-  lastSeen: number
-  lastStatusChange: number
-  customName: string | null
-  description: string | null
-  tags: string[]
-  approved: boolean
-  isNew: boolean
-  isLocalHost: boolean
-  isGateway: boolean
-  presenceCount: number
-  openPorts: number[]
-}
-
-export interface PresenceEntry {
-  id: number
-  deviceId: number
-  status: DeviceStatus
-  ip: string | null
-  changedAt: number
-}
-
-export interface DeviceDetail {
-  device: Device
-  presence: PresenceEntry[]
-  recentAlerts: Alert[]
-  firstSeenScanId: number | null
-}
-
-export interface DevicePatch {
-  id: number
-  customName?: string | null
-  description?: string | null
-  tags?: string[]
-  approved?: boolean
-  deviceType?: DeviceType
-}
-
-export type ScanPhase = 'idle' | 'discovering' | 'probing' | 'resolving' | 'saving' | 'done' | 'error'
-
-export interface ScanProgress {
-  scanId: number
-  phase: ScanPhase
-  processed: number
-  total: number
-  found: number
-  currentIp: string | null
-  message: string | null
-  startedAt: number
+export interface SourceReport {
+  id: SourceId
+  label: string
+  state: SourceState
+  url: string | null
+  fetchedAt: number
+  durationMs: number
+  attempts: number
+  cached: boolean
   error: string | null
+  note: string | null
+}
+
+export interface EvidenceItem {
+  source: SourceId
+  detail: string
+  url?: string | null
+}
+
+export interface SubdomainEntry {
+  name: string
+  source: SourceId
+  firstSeenAt: number | null
+  resolved: boolean
+}
+
+export interface RegistrationInfo {
+  registrar: string | null
+  createdAt: number | null
+  updatedAt: number | null
+  expiresAt: number | null
+  statuses: string[]
+  dnssec: boolean | null
+  handle: string | null
+  source: SourceId
+  sourceUrl: string | null
+}
+
+export interface AsnInfo {
+  asn: number
+  name: string | null
+  description: string | null
+  country: string | null
+  source: SourceId
+}
+
+export interface ProviderGuess {
+  name: string
+  kind: 'dns' | 'hosting' | 'cdn' | 'cloud' | 'unknown'
+  confidence: Confidence
+  evidence: EvidenceItem[]
+}
+
+export interface NameserverInfo {
+  host: string
+  ips: string[]
+  provider: string | null
+}
+
+export interface DomainIdentity {
+  domain: string
+  rootDomain: string
+  subdomains: SubdomainEntry[]
+  registration: RegistrationInfo | null
+  nameservers: NameserverInfo[]
+  dnsProviders: ProviderGuess[]
+  hostingProviders: ProviderGuess[]
+  asns: AsnInfo[]
+  ipv4: string[]
+  ipv6: string[]
+  country: string | null
+  mxProviders: ProviderGuess[]
+}
+
+export type TechCategory =
+  | 'framework-frontend'
+  | 'framework-backend'
+  | 'cms'
+  | 'javascript'
+  | 'web-server'
+  | 'cdn'
+  | 'security'
+  | 'analytics'
+  | 'tag-manager'
+  | 'payment'
+  | 'advertising'
+  | 'monitoring'
+  | 'font'
+  | 'chat'
+  | 'ecommerce'
+  | 'social'
+  | 'video'
+  | 'support'
+  | 'hosting'
+  | 'other'
+
+export type TechMethod = 'header' | 'html' | 'script' | 'cookie' | 'meta' | 'url' | 'dns' | 'certificate'
+
+export interface Technology {
+  signatureId: string
+  name: string
+  category: TechCategory
+  version: string | null
+  versionConfidence: Confidence | null
+  confidence: Confidence
+  method: TechMethod
+  evidence: EvidenceItem[]
+  description: string | null
+}
+
+export type DnsRecordType =
+  | 'A'
+  | 'AAAA'
+  | 'CNAME'
+  | 'MX'
+  | 'NS'
+  | 'TXT'
+  | 'CAA'
+  | 'SOA'
+  | 'SRV'
+  | 'DS'
+  | 'DNSKEY'
+
+export interface DnsRecord {
+  type: DnsRecordType
+  name: string
+  value: string
+  ttl: number | null
+  priority: number | null
+  source: SourceId
+  detail: string | null
+}
+
+export type TlsState = 'valid' | 'expiring' | 'expired' | 'untrusted' | 'error' | 'unknown'
+
+export interface ChainCertificate {
+  subject: string
+  issuer: string
+  validFrom: number | null
+  validTo: number | null
+  fingerprintSha256: string | null
+}
+
+export interface CertificateInfo {
+  host: string
+  port: number
+  state: TlsState
+  subject: string | null
+  issuer: string | null
+  issuerOrg: string | null
+  serialNumber: string | null
+  validFrom: number | null
+  validTo: number | null
+  daysRemaining: number | null
+  altNames: string[]
+  keyType: string | null
+  keyBits: number | null
+  signatureAlgorithm: string | null
+  fingerprintSha256: string | null
+  fingerprintSha1: string | null
+  chain: ChainCertificate[]
+  protocol: string | null
+  cipher: string | null
+  selfSigned: boolean
+  errors: string[]
+  source: SourceId
+}
+
+export interface SecurityHeader {
+  name: string
+  present: boolean
+  value: string | null
+  recommendation: string
+}
+
+export interface HttpRedirect {
+  from: string
+  to: string
+  status: number
+}
+
+export interface HttpSummary {
+  requestedUrl: string
+  finalUrl: string | null
+  scheme: 'http' | 'https' | null
+  status: number | null
+  statusText: string | null
+  redirected: boolean
+  redirects: HttpRedirect[]
+  headers: { name: string; value: string }[]
+  cookies: string[]
+  contentType: string | null
+  contentLength: number | null
+  bodyBytes: number
+  truncated: boolean
+  elapsedMs: number
+  error: string | null
+  securityHeaders: SecurityHeader[]
+  title: string | null
+  metaDescription: string | null
+  generator: string | null
+  scriptUrls: string[]
+  linkUrls: string[]
+  iframeUrls: string[]
+  formActions: string[]
+}
+
+export interface InfrastructureNode {
+  ip: string
+  version: 4 | 6
+  asn: number | null
+  asnName: string | null
+  org: string | null
+  country: string | null
+  prefix: string | null
+  registry: string | null
+  reverseDns: string | null
+  provider: string | null
+  providerKind: 'hosting' | 'cdn' | 'cloud' | 'unknown'
+  role: 'origin' | 'cdn-edge' | 'intermediate' | 'estimated'
+  confidence: Confidence
+  source: SourceId
+  notes: string | null
+}
+
+export type ServiceCategory =
+  | 'analytics'
+  | 'tag-manager'
+  | 'advertising'
+  | 'payment'
+  | 'video'
+  | 'chat'
+  | 'support'
+  | 'fonts'
+  | 'cdn'
+  | 'monitoring'
+  | 'social'
+  | 'email'
+  | 'ecommerce'
+  | 'other'
+
+export type ServiceMethod = 'script' | 'iframe' | 'preconnect' | 'form' | 'resource' | 'header' | 'dns'
+
+export interface ExternalService {
+  name: string
+  domain: string
+  category: ServiceCategory
+  resource: string
+  method: ServiceMethod
+  confidence: Confidence
+  evidence: EvidenceItem[]
+}
+
+export type NodeCategory =
+  | 'domain'
+  | 'subdomain'
+  | 'ip'
+  | 'asn'
+  | 'dns-provider'
+  | 'hosting'
+  | 'cdn'
+  | 'service'
+  | 'technology'
+  | 'certificate'
+
+export interface GraphNode {
+  id: string
+  label: string
+  category: NodeCategory
+  description: string
+  source: SourceId | 'derived'
+  confidence: Confidence
+  detail: string | null
+}
+
+export type RelationKind =
+  | 'resolves-to'
+  | 'uses-dns'
+  | 'hosted-by'
+  | 'loads-from'
+  | 'uses-technology'
+  | 'presents-certificate'
+  | 'delegates-to'
+  | 'announces'
+  | 'belongs-to'
+
+export interface GraphEdge {
+  id: string
+  source: string
+  target: string
+  relation: RelationKind
+  label: string
+  confidence: Confidence
+  evidence: EvidenceItem[]
+}
+
+export interface GraphData {
+  nodes: GraphNode[]
+  edges: GraphEdge[]
+}
+
+export type FindingCategory =
+  | 'tls'
+  | 'dns'
+  | 'headers'
+  | 'http'
+  | 'technology'
+  | 'infrastructure'
+  | 'change'
+
+export interface Finding {
+  ruleId: string
+  category: FindingCategory
+  severity: Severity
+  title: string
+  description: string
+  explanation: string
+  evidence: EvidenceItem[]
+  recommendation: string
+  limitations: string
+  confidence: Confidence
+}
+
+export type ScoreKey =
+  | 'infrastructure'
+  | 'configuration'
+  | 'technology'
+  | 'certificate'
+  | 'completeness'
+
+export interface ScoreCriterion {
+  id: string
+  label: string
+  met: boolean | null
+  detail: string | null
+}
+
+export interface ScoreDimension {
+  key: ScoreKey
+  value: number | null
+  weight: number
+  criteria: ScoreCriterion[]
+  explanation: string
+}
+
+export interface ScoreReport {
+  overall: number | null
+  band: 'excellent' | 'good' | 'fair' | 'poor' | 'unknown'
+  dimensions: ScoreDimension[]
+  coverage: number
+  explanation: string
+  computedAt: number
+}
+
+export type ChangeSection =
+  | 'ip'
+  | 'dns'
+  | 'certificate'
+  | 'technology'
+  | 'service'
+  | 'header'
+  | 'infrastructure'
+
+export type ChangeKind = 'added' | 'removed' | 'changed'
+
+export interface ChangeEntry {
+  section: ChangeSection
+  key: string
+  label: string
+  before: string | null
+  after: string | null
+  kind: ChangeKind
+}
+
+export interface ChangeSummary {
+  previousScanId: number
+  previousAt: number
+  currentAt: number
+  totals: Record<ChangeKind, number>
+  entries: ChangeEntry[]
+}
+
+export interface ScanCounts {
+  technologies: number
+  dnsRecords: number
+  certificates: number
+  externalServices: number
+  subdomains: number
+  findings: number
+  ips: number
+  relationships: number
 }
 
 export interface ScanSummary {
   id: number
+  domain: string
+  rootDomain: string
+  requestedUrl: string
   startedAt: number
   finishedAt: number | null
-  range: string
-  trigger: 'manual' | 'auto' | 'startup'
-  found: number
-  newDevices: number
-  offlineDevices: number
+  status: ScanStatus
+  trigger: ScanTrigger
   durationMs: number
+  score: number | null
+  counts: ScanCounts
+  httpStatus: number | null
+  finalUrl: string | null
   error: string | null
+  sourceFailures: number
+  sourceTotal: number
 }
 
-export interface ScanComparison {
-  previous: ScanSummary | null
-  current: ScanSummary | null
-  appeared: Device[]
-  disappeared: Device[]
-  unchanged: number
+export interface ScanDetail extends ScanSummary {
+  identity: DomainIdentity | null
+  technologies: Technology[]
+  dns: DnsRecord[]
+  certificates: CertificateInfo[]
+  infrastructure: InfrastructureNode[]
+  services: ExternalService[]
+  relationships: Relationship[]
+  findings: Finding[]
+  scores: ScoreReport | null
+  http: HttpSummary | null
+  sources: SourceReport[]
+  graph: GraphData
+  changes: ChangeSummary | null
 }
 
-export type Protocol = 'TCP' | 'UDP'
-
-export interface Connection {
-  protocol: Protocol
-  localAddress: string
-  localPort: number
-  remoteAddress: string
-  remotePort: number
-  state: string
-  pid: number | null
-  processName: string | null
-  direction: 'inbound' | 'outbound' | 'listening' | 'local'
+export interface Relationship {
+  fromId: string
+  toId: string
+  relation: RelationKind
+  source: SourceId | 'derived'
+  confidence: Confidence
 }
 
-export interface ConnectionSnapshot {
-  timestamp: number
-  connections: Connection[]
-  counts: {
-    total: number
-    tcp: number
-    udp: number
-    established: number
-    listening: number
-  }
-  topProcesses: { name: string; connections: number }[]
-}
-
-export type AlertType =
-  | 'new-device'
-  | 'unknown-device'
-  | 'device-offline'
-  | 'device-online'
-  | 'internet-lost'
-  | 'internet-restored'
-  | 'high-latency'
-  | 'high-traffic'
-  | 'traffic-anomaly'
-  | 'local-ip-changed'
-  | 'gateway-changed'
-  | 'dns-failure'
-  | 'scan-error'
-
-export type AlertSeverity = 'info' | 'warning' | 'critical'
-
-export interface Alert {
+export interface MonitoringEntry {
   id: number
-  type: AlertType
-  severity: AlertSeverity
-  title: string
-  message: string
-  deviceId: number | null
-  deviceName: string | null
+  domain: string
+  rootDomain: string
+  enabled: boolean
+  intervalHours: number
   createdAt: number
-  read: boolean
+  lastRunAt: number | null
+  nextRunAt: number | null
+  lastScanId: number | null
+  lastScore: number | null
+  lastStatus: ScanStatus | null
+  notify: boolean
 }
 
-export type EventCategory = 'device' | 'alert' | 'traffic' | 'network' | 'scan' | 'system'
-
-export interface HistoryEvent {
-  id: number
-  category: EventCategory
-  type: string
-  message: string
-  deviceId: number | null
-  deviceName: string | null
-  createdAt: number
-  meta: Record<string, unknown> | null
+export interface MonitoringInput {
+  domain: string
+  intervalHours: number
+  notify: boolean
 }
 
-export type DiagnosticStatus = 'ok' | 'warning' | 'error' | 'skipped' | 'running'
-
-export interface DiagnosticMetric {
-  label: string
-  value: string
-}
-
-export interface DiagnosticResult {
-  key: string
-  label: string
-  status: DiagnosticStatus
-  summary: string
-  detail: string | null
-  explanation: string | null
-  metrics: DiagnosticMetric[]
-  durationMs: number
-}
-
-export interface DiagnosticReport {
+export interface AnalysisProgress {
+  domain: string
+  phase: 'prepare' | 'dns' | 'registration' | 'tls' | 'http' | 'subdomains' | 'infrastructure' | 'analysis' | 'persist' | 'done'
+  completed: number
+  total: number
+  percent: number
+  detail: string
   startedAt: number
-  finishedAt: number
-  results: DiagnosticResult[]
-  score: number
-  problemCount: number
-  warningCount: number
 }
 
-export interface HopResult {
-  hop: number
-  host: string | null
-  rttMs: number | null
+export interface DashboardTotals {
+  domains: number
+  scans: number
+  technologies: number
+  certificates: number
+  externalServices: number
+  findings: number
+  changes: number
+  monitored: number
 }
 
-export interface TracerouteResult {
-  target: string
-  hops: HopResult[]
-  reached: boolean
-  durationMs: number
-  error: string | null
-}
-
-export interface LatencySnapshot {
-  timestamp: number
-  gatewayMs: number | null
-  internetMs: number | null
-  jitterMs: number | null
-  lossPercent: number | null
+export interface ActivityItem {
+  id: string
+  kind: 'scan' | 'change' | 'finding' | 'monitoring'
+  at: number
+  domain: string
+  title: string
+  detail: string
+  severity: Severity | null
+  scanId: number | null
 }
 
 export interface DashboardSnapshot {
-  network: NetworkInfo
-  status: ConnectivityStatus
-  counts: {
-    total: number
-    online: number
-    offline: number
-    newDevices: number
-    unknownDevices: number
-    approved: number
-  }
-  traffic: TrafficSnapshot
-  latency: LatencySnapshot
-  alerts: Alert[]
-  unreadAlerts: number
-  lastScan: ScanSummary | null
-  deviceTypes: { type: DeviceType; count: number }[]
-  trafficHistory: TrafficPoint[]
-  uptimeSeconds: number
-  monitorEnabled: boolean
+  totals: DashboardTotals
+  recentScans: ScanSummary[]
+  recentFindings: (Finding & { domain: string; scanId: number; scanAt: number })[]
+  monitored: MonitoringEntry[]
+  activity: ActivityItem[]
+  severityCounts: Record<Severity, number>
+  topTechnologies: { name: string; count: number }[]
+}
+
+export interface AppInfo {
+  name: string
+  version: string
+  electron: string
+  node: string
+  chrome: string
+  platform: string
+  arch: string
+  dataDir: string
+  databasePath: string
+  logPath: string
+  schemaVersion: number
+  startedAt: number
 }
 
 export interface DatabaseIntegrity {
@@ -324,167 +543,90 @@ export interface DatabaseIntegrity {
   messages: string[]
   sizeBytes: number
   pageCount: number
-  path: string
   schemaVersion: number
 }
 
 export interface BackupResult {
-  canceled: boolean
-  filePath: string | null
+  path: string
   bytes: number
 }
 
 export interface RestoreResult {
-  canceled: boolean
   restored: boolean
+  path: string
   message: string
 }
 
-export interface HistoryQuery {
-  from?: number
-  to?: number
-  categories?: EventCategory[]
-  search?: string
+export interface ExportRequest {
+  scanId: number
+  format: 'json' | 'csv' | 'pdf'
+  includeEvidence: boolean
+}
+
+export interface ComparisonExportRequest {
+  scanId: number
+  format: 'json' | 'pdf'
+}
+
+export interface ExportResult {
+  path: string
+  format: 'json' | 'csv' | 'pdf'
+  bytes: number
+  cancelled: boolean
+}
+
+export interface ScanComparison {
+  current: ScanDetail
+  previous: ScanDetail | null
+  changes: ChangeSummary | null
+}
+
+export interface Settings {
+  version: number
+  language: 'fr' | 'en'
+  theme: 'dark' | 'light'
+  analysis: {
+    timeoutMs: number
+    maxBodyBytes: number
+    followRedirects: number
+    collectSubdomains: boolean
+    resolveIpRdap: boolean
+    collectReverseDns: boolean
+  }
+  monitoring: {
+    enabled: boolean
+    defaultIntervalHours: number
+    notifyOnChanges: boolean
+    notifyOnSeverity: Severity
+  }
+  privacy: {
+    storeRawHeaders: boolean
+  }
+  startup: {
+    minimizeToTray: boolean
+  }
+}
+
+export interface ScanListQuery {
+  domain?: string
+  status?: ScanStatus | 'all'
+  sort?: 'recent' | 'oldest' | 'score'
   limit?: number
   offset?: number
 }
 
-export interface HistoryPage {
-  events: HistoryEvent[]
+export interface ScanListPage {
+  items: ScanSummary[]
   total: number
 }
 
-export type ExportDataset = 'devices' | 'alerts' | 'events' | 'traffic' | 'connections' | 'diagnostics'
-
-export interface ExportRequest {
-  dataset: ExportDataset
-  format?: 'csv' | 'json'
-  from?: number
-  to?: number
-  suggestedName?: string
-}
-
-export interface ExportResult {
-  canceled: boolean
-  filePath: string | null
-  rows: number
-  bytes: number
-}
-
-export interface AppInfo {
-  version: string
-  electronVersion: string
-  nodeVersion: string
-  chromeVersion: string
-  platform: string
-  arch: string
-  isPackaged: boolean
-  databasePath: string
-  dataDirectory: string
-  ouiEntries: number
-  uptimeSeconds: number
-  osRelease: string
-}
-
-export interface AlertThresholds {
-  newDevice: boolean
-  unknownDevice: boolean
-  deviceOffline: boolean
-  internetLost: boolean
-  highLatency: boolean
-  highTraffic: boolean
-  /** Comparaison au comportement habituel (moyenne glissante) plutôt qu'à un seuil fixe. */
-  trafficAnomaly: boolean
-  localIpChanged: boolean
-  dnsFailure: boolean
-  highLatencyMs: number
-  highTrafficMbps: number
-  deviceOfflineMinutes: number
-  cooldownMinutes: number
-}
-
-export interface Settings {
-  theme: 'dark' | 'light'
-  language: 'fr' | 'en'
-  notifications: {
-    enabled: boolean
-    native: boolean
-    minSeverity: AlertSeverity
-  }
-  scanning: {
-    autoScan: boolean
-    intervalMinutes: number
-    range: string
-    concurrency: number
-    resolveHostnames: boolean
-    probePorts: boolean
-  }
-  monitoring: {
-    enabled: boolean
-    refreshIntervalMs: number
-    trafficIntervalMs: number
-    latencyIntervalMs: number
-    connectionsIntervalMs: number
-    backgroundWhenMinimized: boolean
-  }
-  alerts: AlertThresholds
-  retention: {
-    days: number
-    maxAlerts: number
-  }
-  startup: {
-    launchAtLogin: boolean
-    startMinimized: boolean
-    minimizeToTray: boolean
-  }
-  privacy: {
-    allowPublicIp: boolean
-    allowExternalPing: boolean
-    /** Aucune requête sortante hors réseau local (IP publique, ping Internet, tests distants). */
-    strictLocal: boolean
-  }
-  advanced: {
-    activeProfileId: string
-    showExperimental: boolean
-  }
-  export: {
-    defaultFormat: 'csv' | 'json'
-    includeHeaders: boolean
-  }
-}
-
-export interface MonitoringProfile {
-  id: string
-  name: string
-  description: string
-  builtin: boolean
-  overrides: {
-    scanning?: Partial<Settings['scanning']>
-    monitoring?: Partial<Settings['monitoring']>
-    alerts?: Partial<AlertThresholds>
-  }
-}
-
-export interface SettingsPatch {
-  [key: string]: unknown
-}
-
-export interface ScanOptions {
-  range?: string
-  trigger?: 'manual' | 'auto' | 'startup'
-  resolveHostnames?: boolean
-  probePorts?: boolean
-}
-
-export interface LiveEventMap {
-  'live:traffic': TrafficSnapshot
-  'live:status': ConnectivityStatus
-  'live:latency': LatencySnapshot
-  'live:scan-progress': ScanProgress
-  'live:scan-done': ScanSummary
-  'live:alert': Alert
-  'live:devices': Device[]
-  'live:connections': ConnectionSnapshot
-  'live:settings': Settings
-  'app:navigate': string
+export interface DomainSummary {
+  domain: string
+  rootDomain: string
+  scanCount: number
+  lastScanAt: number
+  lastScore: number | null
+  technologies: number
+  findings: number
+  monitored: boolean
 }
